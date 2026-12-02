@@ -896,6 +896,7 @@ const MaterialAllocationList = ({
 // Main Page Component
 // ==========================================
 const RequirementOrderPage = () => {
+  const rowRefs = useRef({});
   const isAdmin = useAuthStore((state) => state.isAdmin());
   const [materials, setMaterials] = useState([]);
   const [boms, setBoms] = useState([]);
@@ -1045,6 +1046,118 @@ const RequirementOrderPage = () => {
     };
     fetchHistory();
   }, [vendorData.id]);
+
+  // 點擊超連結回到 /requirement 後，自動切到「查看線上單據」、展開對應列並捲動定位
+  useEffect(() => {
+    if (loading || mrpPlans.length === 0) return;
+
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    const orderParam =
+      params.get("order") ||
+      params.get("mrp") ||
+      (window.location.hash.startsWith("#mrp-")
+        ? decodeURIComponent(window.location.hash.slice(5))
+        : "");
+
+    if (tabParam === "view" || orderParam) {
+      setActiveMainTab("view");
+    }
+
+    if (!orderParam) return;
+
+    // 支援直接傳入根單 mrp_id，或傳入子單 mrp_id（如 P20261202002-1）反查所屬根單
+    const matchedPlan = mrpPlans.find(
+      (p) =>
+        String(p.mrp_id) === String(orderParam) ||
+        String(p.id) === String(orderParam),
+    );
+
+    let targetRootPlan = null;
+    if (matchedPlan) {
+      if (!matchedPlan.parent_id) {
+        targetRootPlan = matchedPlan;
+      } else {
+        let curr = matchedPlan;
+        const guard = new Set([String(curr.mrp_id)]);
+        while (curr && curr.parent_id) {
+          const parent = mrpPlans.find(
+            (p) => String(p.mrp_id) === String(curr.parent_id),
+          );
+          if (!parent || guard.has(String(parent.mrp_id))) break;
+          guard.add(String(parent.mrp_id));
+          curr = parent;
+        }
+        targetRootPlan = curr;
+      }
+    } else {
+      // 若 orderParam 是 customer_orders 的 order_number（例如 CO20261202002）
+      targetRootPlan = mrpPlans.find(
+        (p) =>
+          !p.parent_id &&
+          Array.isArray(p.customer_orders) &&
+          p.customer_orders.some(
+            (co) => String(co.order_number) === String(orderParam),
+          ),
+      );
+    }
+
+    if (targetRootPlan) {
+      setExpandedMrpIds((prev) =>
+        prev.includes(targetRootPlan.id) ? prev : [...prev, targetRootPlan.id],
+      );
+
+      // 自動展開子單據對應的 SEMI 物料列
+      const keysToExpand = new Set();
+      const collectSemiKeys = (currPlan, visitedKeys = new Set()) => {
+        if (!currPlan) return;
+        const currKey = String(currPlan.mrp_id || currPlan.id);
+        if (visitedKeys.has(currKey)) return;
+        visitedKeys.add(currKey);
+
+        const displayId = currPlan.frontend_temp_id || currPlan.id;
+        const planAlloc = allocations[displayId];
+        if (planAlloc && currPlan.mrp_id) {
+          Object.entries(planAlloc).forEach(([matId, matData]) => {
+            if (matId === "_base_qty" || matId === "_productId" || !matData)
+              return;
+            if (String(matData.type || "").toUpperCase() === "SEMI") {
+              const hasChildPlan = mrpPlans.some(
+                (p) =>
+                  String(p.parent_id) === String(currPlan.mrp_id) &&
+                  String(p.product_id) === String(matId),
+              );
+              if (hasChildPlan) {
+                keysToExpand.add(`${displayId}-${matId}`);
+              }
+            }
+          });
+        }
+
+        if (currPlan.mrp_id) {
+          const children = mrpPlans.filter(
+            (p) => String(p.parent_id) === String(currPlan.mrp_id),
+          );
+          children.forEach((child) => collectSemiKeys(child, visitedKeys));
+        }
+      };
+
+      collectSemiKeys(targetRootPlan);
+
+      if (keysToExpand.size > 0) {
+        setExpandedMaterials((prev) =>
+          Array.from(new Set([...prev, ...Array.from(keysToExpand)])),
+        );
+      }
+
+      setTimeout(() => {
+        const el = rowRefs.current[targetRootPlan.id];
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 75);
+    }
+  }, [loading, mrpPlans]);
 
   const getGeneratedSpec = (item) => {
     const cleanNumStr = (val) => {
@@ -4255,7 +4368,10 @@ const RequirementOrderPage = () => {
                               return (
                                 <React.Fragment key={d.id}>
                                   <tr
-                                    className={`hover:bg-blue-50/30 cursor-pointer transition-colors group ${isExpanded ? "bg-blue-50/30" : ""}`}
+                                    ref={(el) => {
+                                      if (el) rowRefs.current[d.id] = el;
+                                    }}
+                                    className={`scroll-mt-5 hover:bg-blue-50/30 cursor-pointer transition-colors group ${isExpanded ? "bg-blue-50/30" : ""}`}
                                     onClick={() => toggleMrpExpanded(d.id)}
                                   >
                                     <td className="py-4 px-5 text-center text-slate-300 text-sm font-semibold group-hover:text-blue-500 transition-colors">

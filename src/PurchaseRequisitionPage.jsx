@@ -1301,8 +1301,7 @@ const ShortageListTabView = ({
                           {(row.mrp_ids || []).map((mrpId) => (
                             <a
                               key={mrpId}
-                              href="/requirement"
-                              // TODO: 補上 /requirement 頁面對應的 anchor（例如 #mrp-${mrpId} 或 query 參數）
+                              href={`/requirement?tab=view&order=${encodeURIComponent(mrpId)}#mrp-${encodeURIComponent(mrpId)}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 font-mono text-xs font-bold"

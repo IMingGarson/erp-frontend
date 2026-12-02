@@ -453,6 +453,7 @@ const BatchRow = ({
   orderId,
   matId,
   batch,
+  batches = [],
   matType,
   unit,
   onSave,
@@ -483,9 +484,18 @@ const BatchRow = ({
     onSave(orderId, matId, batch.id, val);
   };
 
-  const totalCapacity = parseFloat(batch.available) || 0;
+  const matchedDbBatch = batches.find((b) => String(b.id) === String(batch.id));
+  const dbRemainingRaw =
+    matchedDbBatch?.remaining_qty ??
+    batch.remaining_qty ??
+    batch.available ??
+    0;
+  const remainingQty = Math.max(0, parseFloat(dbRemainingRaw) || 0);
+  const totalCapacity = Math.max(
+    parseFloat(batch.available) || 0,
+    remainingQty,
+  );
   const usedQty = parseFloat(tempValue) || 0;
-  const remainingQty = Math.max(0, totalCapacity - usedQty);
   const usagePercent =
     totalCapacity > 0 ? Math.min(100, (usedQty / totalCapacity) * 100) : 0;
   const isFullyUsed = usagePercent >= 100;
@@ -590,6 +600,7 @@ const MaterialAllocationList = ({
   allocations,
   materials,
   boms,
+  batches = [],
   expandedMaterials,
   toggleMaterialExpanded,
   handleBatchUsageSave,
@@ -824,6 +835,7 @@ const MaterialAllocationList = ({
                           orderId={itemId}
                           matId={matId}
                           batch={b}
+                          batches={batches}
                           matType={mat.type}
                           unit={mat.unit}
                           onSave={handleBatchUsageSave}
@@ -870,6 +882,7 @@ const MaterialAllocationList = ({
                         allocations={allocations}
                         materials={materials}
                         boms={boms}
+                        batches={batches}
                         expandedMaterials={expandedMaterials}
                         toggleMaterialExpanded={toggleMaterialExpanded}
                         handleBatchUsageSave={handleBatchUsageSave}
@@ -2822,6 +2835,7 @@ const RequirementOrderPage = () => {
         batch_number: b.batch_number,
         received_date: b.received_date,
         available: avail,
+        remaining_qty: avail,
         used: used > 0 ? roundToDisplay(used, "PRODUCT").toString() : "",
       };
     });
@@ -4070,6 +4084,7 @@ const RequirementOrderPage = () => {
                                     orderId={fItem.id}
                                     matId={fItem.product_id}
                                     batch={b}
+                                    batches={batches}
                                     matType="PRODUCT"
                                     unit={fItem.unit}
                                     onSave={(ordId, mId, bId, val) => {
@@ -4200,6 +4215,7 @@ const RequirementOrderPage = () => {
                             allocations={allocations}
                             materials={materials}
                             boms={boms}
+                            batches={batches}
                             expandedMaterials={expandedMaterials}
                             toggleMaterialExpanded={toggleMaterialExpanded}
                             handleBatchUsageSave={handleBatchUsageSave}
@@ -4488,6 +4504,7 @@ const RequirementOrderPage = () => {
                                               allocations={allocations}
                                               materials={materials}
                                               boms={boms}
+                                              batches={batches}
                                               expandedMaterials={
                                                 expandedMaterials
                                               }
@@ -4576,6 +4593,7 @@ const RequirementOrderPage = () => {
                                                   allocations={allocations}
                                                   materials={materials}
                                                   boms={boms}
+                                                  batches={batches}
                                                   expandedMaterials={
                                                     expandedMaterials
                                                   }

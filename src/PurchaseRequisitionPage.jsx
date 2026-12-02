@@ -1154,7 +1154,7 @@ const ShortageListTabView = ({
             unit: row.unit || "KG",
             purchased_price: "",
             expected_delivery_date: "",
-            remark: `缺料 MRP: ${(row.mrp_ids || []).join(", ")}`,
+            remark: `缺料自動產生採購單`,
             is_done: false,
           },
         };
@@ -1239,8 +1239,7 @@ const ShortageListTabView = ({
               缺料清單（依物料彙整）
             </h3>
             <p className="text-xs text-slate-500 font-semibold mt-1">
-              勾選左側物料即可於下方填寫請購單明細；點擊右側 MRP
-              單號可另開分頁前往 /requirement
+              勾選左側物料即可於下方填寫請購單明細；點擊右側單號可前往查看客戶請購單
             </p>
           </div>
           <button

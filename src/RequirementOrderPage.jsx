@@ -18,6 +18,7 @@ import {
   Package,
   History,
   Loader2,
+  ClipboardList,
 } from "lucide-react";
 import { useAuthStore } from "./store/authStore";
 
@@ -980,6 +981,7 @@ const RequirementOrderPage = () => {
     onConfirm: null,
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGeneratingShortage, setIsGeneratingShortage] = useState(false);
 
   // 🌟 Tab UI 狀態管理
   const [activeFormTabs, setActiveFormTabs] = useState({});
@@ -1094,7 +1096,7 @@ const RequirementOrderPage = () => {
         fetchWithAuth("/api/mrp/daily_sequence"),
         fetchWithAuth("/api/customer_orders/daily_sequence"),
         fetchWithAuth("/api/package_orders"),
-        fetchWithAuth("/api/product_package_relations"), // 🌟 新增抓取關聯表
+        fetchWithAuth("/api/product_package_relations"),
       ]);
       if (
         !matRes.ok ||
@@ -1803,6 +1805,148 @@ const RequirementOrderPage = () => {
     setAllocations(newAllocations);
   }, [orderItems, mrpPlans, boms, materials, batches]);
 
+  // ==========================================
+  // 🌟 彙整目前所有批號缺料物料並一鍵產出缺料清單
+  // ==========================================
+  const collectedShortageItems = useMemo(() => {
+    const summaryMap = {};
+
+    const scanAllocObject = (
+      allocObj,
+      sourceMrpId = null,
+      customerOrderId = null,
+    ) => {
+      if (!allocObj || typeof allocObj !== "object") return;
+      Object.entries(allocObj).forEach(([matId, matData]) => {
+        if (matId === "_base_qty" || matId === "_productId" || !matData) return;
+        if (String(matData.type || "").toUpperCase() === "SEMI") return;
+
+        const requiredQty = Number(matData.requiredQty) || 0;
+        const allocatedQty = Array.isArray(matData.batches)
+          ? matData.batches.reduce(
+              (sum, b) => sum + (parseFloat(b.used) || 0),
+              0,
+            )
+          : 0;
+        const shortfall = Math.max(0, requiredQty - allocatedQty);
+        const isShort = Boolean(matData.isShortage) || shortfall > 0.0001;
+
+        if (!isShort) return;
+
+        const matInfo = materials.find((m) => String(m.id) === String(matId));
+        const resolvedMatId = matInfo ? matInfo.id : Number(matId) || matId;
+        const key = String(resolvedMatId);
+        const shortageQtyVal =
+          shortfall > 0.0001
+            ? roundToDisplay(shortfall, matData.type)
+            : requiredQty;
+
+        if (!summaryMap[key]) {
+          summaryMap[key] = {
+            material_id: resolvedMatId,
+            material_code: matInfo?.code || matData.code || "",
+            material_name: matInfo?.name || matData.materialName || "未知物料",
+            required_qty: roundToDisplay(requiredQty, matData.type),
+            allocated_qty: roundToDisplay(allocatedQty, matData.type),
+            shortage_qty: shortageQtyVal,
+            unit: matData.unit || matInfo?.unit || "KG",
+            remark: matData.remark || "",
+          };
+        } else {
+          summaryMap[key].required_qty = roundToDisplay(
+            Number(summaryMap[key].required_qty) + requiredQty,
+            matData.type,
+          );
+          summaryMap[key].allocated_qty = roundToDisplay(
+            Number(summaryMap[key].allocated_qty) + allocatedQty,
+            matData.type,
+          );
+          summaryMap[key].shortage_qty = roundToDisplay(
+            Number(summaryMap[key].shortage_qty) + Number(shortageQtyVal),
+            matData.type,
+          );
+        }
+      });
+    };
+
+    const candidateIds = new Set();
+    orderItems.forEach((oi) => candidateIds.add(oi.id));
+    mrpPlans.forEach((plan) => {
+      if (String(plan.status || "").toUpperCase() === "PENDING") {
+        candidateIds.add(plan.frontend_temp_id || plan.id);
+      }
+    });
+
+    candidateIds.forEach((idKey) => {
+      if (allocations[idKey]) {
+        scanAllocObject(allocations[idKey]);
+      }
+    });
+
+    return Object.values(summaryMap).filter(
+      (item) => Number(item.shortage_qty) > 0,
+    );
+  }, [allocations, orderItems, mrpPlans, materials]);
+
+  const handleGenerateShortageList = async () => {
+    if (collectedShortageItems.length === 0) {
+      showAlert("提示", "目前沒有任何批號缺料，無需產出缺料清單。", "info");
+      return;
+    }
+
+    setIsGeneratingShortage(true);
+    try {
+      const firstPendingPlan = mrpPlans.find(
+        (p) => String(p.status || "").toUpperCase() === "PENDING",
+      );
+      const firstCo =
+        firstPendingPlan &&
+        Array.isArray(firstPendingPlan.customer_orders) &&
+        firstPendingPlan.customer_orders.length > 0
+          ? firstPendingPlan.customer_orders[0]
+          : null;
+
+      const payload = {
+        shortage_date: getTodayString(true),
+        source_mrp: firstPendingPlan ? firstPendingPlan.id : null,
+        customer_order: firstCo ? firstCo.id : null,
+        status: "PENDING",
+        remark: vendorData.name
+          ? `客戶訂購單缺料盤點 (${vendorData.name})`
+          : "客戶訂購單每日缺料盤點清單",
+        items: collectedShortageItems.map((it) => ({
+          material_id: it.material_id,
+          required_qty: it.required_qty,
+          allocated_qty: it.allocated_qty,
+          shortage_qty: it.shortage_qty,
+          unit: it.unit,
+          remark: it.remark,
+        })),
+      };
+
+      const res = await fetchWithAuth("/api/shortage_lists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || errJson.message || "產出缺料清單失敗");
+      }
+
+      showAlert(
+        "成功",
+        `已產出今日缺料清單（共 ${collectedShortageItems.length} 項缺料物料），可前往物料請購單頁面進行盤點與勾選轉請購。`,
+        "success",
+      );
+    } catch (err) {
+      showAlert("錯誤", err.message, "error");
+    } finally {
+      setIsGeneratingShortage(false);
+    }
+  };
+
   const handleBatchUsageSave = async (orderId, matId, batchId, newVal) => {
     showConfirm("確認更新", "是否確認更新此批號的庫存用量？", async () => {
       closeDialog();
@@ -2062,32 +2206,6 @@ const RequirementOrderPage = () => {
     setIsPreviewModalOpen(false);
     setIsSubmitting(true);
     try {
-      // for (const item of formItems) {
-      //   if (item.profile_id === "custom") {
-      //     try {
-      //       await fetchWithAuth("/api/product_profiles", {
-      //         method: "POST",
-      //         headers: { "Content-Type": "application/json" },
-      //         body: JSON.stringify({
-      //           vendor: vendorData.id,
-      //           product: item.product_id,
-      //           material: item.product_id,
-      //           spec: getGeneratedSpec(item),
-      //           sales_unit: item.unit,
-      //           sales_pack_unit: item.sales_pack_unit,
-      //           sales_unit_quantity: item.sales_unit_quantity,
-      //           sales_pack_quantity: item.sales_pack_quantity,
-      //           sales_price: item.unit_price ? Number(item.unit_price) : 0,
-      //           outer_pack: item.outer_pack_id,
-      //           inner_pack: item.inner_pack_id,
-      //         }),
-      //       });
-      //     } catch (e) {
-      //       console.warn("自製規格同步建立失敗", e);
-      //     }
-      //   }
-      // }
-
       const itemMap = {};
       orderItems.forEach((item) => {
         if (item.type === "PACKAGING") return;
@@ -2227,7 +2345,7 @@ const RequirementOrderPage = () => {
             name: vendorData.name,
             code: vendorData.code,
             tax_id: vendorData.tax_id,
-            should_impose_tax: vendorData.should_impose_tax,
+            should_impose_tax: vendorData.shouldImposeTax,
 
             phone: vendorData.phone,
             fax: vendorData.fax,
@@ -2354,10 +2472,68 @@ const RequirementOrderPage = () => {
     }
   };
 
+  const doesPlanHaveShortage = (plan) => {
+    if (!plan) return false;
+    const displayId = plan.frontend_temp_id || plan.id;
+    const planAlloc = allocations[displayId];
+    if (!planAlloc) return true;
+
+    for (const key of Object.keys(planAlloc)) {
+      if (key === "_base_qty" || key === "_productId") continue;
+      const mat = planAlloc[key];
+      if (!mat || mat.type === "SEMI") continue;
+
+      const batchList = Array.isArray(mat.batches) ? mat.batches : [];
+
+      if (batchList.length === 0) {
+        return true;
+      }
+
+      let usedSum = 0;
+      for (const b of batchList) {
+        usedSum += parseFloat(b?.used) || 0;
+      }
+      const reqQty = Number(mat.requiredQty) || 0;
+      if (mat.isShortage || usedSum < parseFloat(reqQty)) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const doesPlanOrChildrenHaveShortage = (plan, visited = new Set()) => {
+    if (!plan) return false;
+    const visitKey = String(plan.mrp_id || plan.id);
+    if (visited.has(visitKey)) return false;
+    visited.add(visitKey);
+
+    if (doesPlanHaveShortage(plan)) {
+      return true;
+    }
+
+    if (plan.mrp_id) {
+      const children = mrpPlans.filter(
+        (p) => String(p.parent_id) === String(plan.mrp_id),
+      );
+      for (const child of children) {
+        if (doesPlanOrChildrenHaveShortage(child, visited)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  };
+
   const handleConvertToProduction = (id, e) => {
     if (e) e.stopPropagation();
 
     const plan = mrpPlans.find((p) => p.id === id);
+    if (!plan || doesPlanOrChildrenHaveShortage(plan)) {
+      return;
+    }
+
     let outer_pack_id = null;
     let inner_pack_id = null;
     let spec = "";
@@ -2373,7 +2549,6 @@ const RequirementOrderPage = () => {
       spec = primaryCmo.spec || "";
       sales_unit = primaryCmo.unit || "";
 
-      // 🌟 使用 product_package_relations 反查
       const matchedRel = productRelations.find(
         (r) => String(r.product) === String(primaryCmo.product_id),
       );
@@ -2423,6 +2598,14 @@ const RequirementOrderPage = () => {
 
   const handleBatchConvertToProduction = (group, e) => {
     if (e) e.stopPropagation();
+
+    const batchHasShortage = group.plans.some((d) =>
+      doesPlanOrChildrenHaveShortage(d),
+    );
+    if (batchHasShortage) {
+      return;
+    }
+
     showConfirm(
       "批量製作生產單",
       `確認要將此訂購單下的 ${group.plans.length} 筆項目全部轉為生產單嗎？\n這將會實際扣除批號庫存。`,
@@ -2450,7 +2633,6 @@ const RequirementOrderPage = () => {
                 spec = primaryCmo.spec || "";
                 sales_unit = primaryCmo.unit || "";
 
-                // 🌟 使用 product_package_relations 反查
                 const matchedRel = productRelations.find(
                   (r) => String(r.product) === String(primaryCmo.product_id),
                 );
@@ -3111,21 +3293,41 @@ const RequirementOrderPage = () => {
             </li>
           </ul>
         </div>
-
-        <div className="flex bg-slate-200/60 p-1.5 rounded-2xl mb-10 w-fit shadow-inner">
-          <button
-            onClick={() => setActiveMainTab("create")}
-            className={`px-8 py-3 rounded-xl text-sm font-semibold transition-all duration-300 ${activeMainTab === "create" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-800 hover:bg-slate-200/50"}`}
-          >
-            新增訂購單
-          </button>
-          <button
-            onClick={() => setActiveMainTab("view")}
-            className={`px-8 py-3 rounded-xl text-sm font-semibold transition-all duration-300 ${activeMainTab === "view" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-800 hover:bg-slate-200/50"}`}
-          >
-            查看線上單據{" "}
-            {mrpPlans.filter((mrp) => mrp.parent_id === null).length}
-          </button>
+        <div className="flex flex-row justify-between">
+          <div className="flex bg-slate-200/60 p-1.5 rounded-2xl mb-10 w-fit shadow-inner">
+            <button
+              onClick={() => setActiveMainTab("create")}
+              className={`px-8 py-3 rounded-xl text-sm font-semibold transition-all duration-300 ${activeMainTab === "create" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-800 hover:bg-slate-200/50"}`}
+            >
+              新增訂購單
+            </button>
+            <button
+              onClick={() => setActiveMainTab("view")}
+              className={`px-8 py-3 rounded-xl text-sm font-semibold transition-all duration-300 ${activeMainTab === "view" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-800 hover:bg-slate-200/50"}`}
+            >
+              查看線上單據{" "}
+              {mrpPlans.filter((mrp) => mrp.parent_id === null).length}
+            </button>
+          </div>
+          <div>
+            {collectedShortageItems.length > 0 && (
+              <button
+                type="button"
+                onClick={handleGenerateShortageList}
+                disabled={isGeneratingShortage || isSubmitting}
+                className="px-5 py-3 bg-amber-500 hover:bg-amber-600 text-white font-semibold rounded-2xl shadow-sm transition-all flex items-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed text-sm whitespace-nowrap"
+              >
+                {isGeneratingShortage ? (
+                  <Loader2 size={18} className="animate-spin" />
+                ) : (
+                  <ClipboardList size={18} strokeWidth={2.5} />
+                )}
+                <span>
+                  一鍵產出缺料清單 ({collectedShortageItems.length} 項缺料)
+                </span>
+              </button>
+            )}
+          </div>
         </div>
 
         {activeMainTab === "create" ? (
@@ -3944,18 +4146,9 @@ const RequirementOrderPage = () => {
 
             {groupedMrpPlans.length > 0 ? (
               groupedMrpPlans.map((group) => {
-                const groupHasShortage = group.plans.some((d) => {
-                  const displayId = d.frontend_temp_id || d.id;
-                  return (
-                    allocations[displayId] &&
-                    Object.keys(allocations[displayId])
-                      .filter((k) => k !== "_base_qty" && k !== "_productId")
-                      .some((k) => {
-                        const matData = allocations[displayId][k];
-                        return matData.isShortage && matData.type !== "SEMI";
-                      })
-                  );
-                });
+                const groupHasShortage = group.plans.some((d) =>
+                  doesPlanOrChildrenHaveShortage(d),
+                );
                 const groupHasAdditiveError = group.plans.some(
                   (d) => mrpAdditiveErrors[d.frontend_temp_id || d.id],
                 );
@@ -4002,9 +4195,19 @@ const RequirementOrderPage = () => {
                         )}
                         {!allConverted ? (
                           <button
-                            onClick={(e) =>
-                              handleBatchConvertToProduction(group, e)
-                            }
+                            type="button"
+                            onClick={(e) => {
+                              if (
+                                groupHasShortage ||
+                                groupHasAdditiveError ||
+                                isSubmitting
+                              ) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                return;
+                              }
+                              handleBatchConvertToProduction(group, e);
+                            }}
                             disabled={
                               groupHasShortage ||
                               groupHasAdditiveError ||
@@ -4046,19 +4249,7 @@ const RequirementOrderPage = () => {
                               const isExpanded = expandedMrpIds.includes(d.id);
                               const displayId = d.frontend_temp_id || d.id;
                               const hasShortage =
-                                allocations[displayId] &&
-                                Object.keys(allocations[displayId])
-                                  .filter(
-                                    (k) =>
-                                      k !== "_base_qty" && k !== "_productId",
-                                  )
-                                  .some((k) => {
-                                    const matData = allocations[displayId][k];
-                                    return (
-                                      matData.isShortage &&
-                                      matData.type !== "SEMI"
-                                    );
-                                  });
+                                doesPlanOrChildrenHaveShortage(d);
                               const hasAdditiveError =
                                 mrpAdditiveErrors[displayId];
                               return (
@@ -4123,9 +4314,21 @@ const RequirementOrderPage = () => {
                                           列印
                                         </button>
                                         <button
-                                          onClick={(e) =>
-                                            handleConvertToProduction(d.id, e)
-                                          }
+                                          type="button"
+                                          onClick={(e) => {
+                                            if (
+                                              hasShortage ||
+                                              hasAdditiveError ||
+                                              isSubmitting ||
+                                              d.status.toUpperCase() ===
+                                                "CONVERTED"
+                                            ) {
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              return;
+                                            }
+                                            handleConvertToProduction(d.id, e);
+                                          }}
                                           disabled={
                                             hasShortage ||
                                             hasAdditiveError ||

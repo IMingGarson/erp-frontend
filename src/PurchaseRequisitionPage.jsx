@@ -11,6 +11,9 @@ import {
   PackagePlus,
   AlertCircle,
   CheckCircle2,
+  ListChecks,
+  Send,
+  ExternalLink,
 } from "lucide-react";
 import CustomDialog from "./components/customDialog";
 import { fetchWithAuth } from "./utils/fetchWithAuth";
@@ -369,6 +372,156 @@ const PurchaseRequisitionPrintTemplate = ({ data }) => {
 };
 
 // ==========================================
+// 🌟 請購單預覽 Modal（沿用內部請購單版面樣式）
+// ==========================================
+const ShortageRequisitionPreviewModal = ({
+  isOpen,
+  draftData,
+  onCancel,
+  onConfirm,
+  isSubmitting,
+}) => {
+  if (!isOpen || !draftData) return null;
+
+  const previewItems = [...(draftData.items || [])];
+  while (previewItems.length < 7) previewItems.push({});
+  const [y, m, d] = draftData.request_date
+    ? draftData.request_date.split("-")
+    : ["      ", "    ", "    "];
+
+  return createPortal(
+    <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-[9999] p-4">
+      <div className="bg-white rounded-[2rem] w-full max-w-4xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden border border-slate-200">
+        <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-white shrink-0">
+          <div>
+            <h3 className="text-xl font-extrabold text-slate-900">
+              請購單建立預覽
+            </h3>
+            <p className="text-xs text-slate-500 font-semibold mt-0.5">
+              請確認以下請購單內容無誤後再送出建立
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 font-bold"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="p-6 overflow-y-auto flex-1 bg-slate-50/60">
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm text-black font-sans">
+            <div className="flex border-2 border-black">
+              <div className="w-[15%] border-r-2 border-black flex items-center justify-center p-2 overflow-hidden">
+                <CompanyLogo className="w-12 h-12" />
+              </div>
+              <div className="w-[85%] flex flex-col text-center">
+                <div className="text-xl font-bold border-b-2 border-black py-1.5 tracking-[0.2em]">
+                  基香食品有限公司
+                </div>
+                <div className="text-xl font-bold py-1.5 tracking-[0.5em]">
+                  請購單
+                </div>
+              </div>
+            </div>
+            <div className="border-x-2 border-black px-3 py-2 text-sm font-bold">
+              填單日期：<span className="mx-1">{y}</span>年
+              <span className="mx-1">{m}</span>月
+              <span className="mx-1">{d}</span>日
+            </div>
+            <table className="w-full border-collapse border-2 border-black text-center text-xs font-bold">
+              <thead>
+                <tr className="border-b-2 border-black bg-slate-50">
+                  <th className="border-r border-black p-2 font-bold w-10">
+                    NO
+                  </th>
+                  <th className="border-r border-black p-2 font-bold text-left">
+                    物料名稱與包裝規格
+                  </th>
+                  <th className="border-r border-black p-2 font-bold w-28">
+                    總基本數量
+                  </th>
+                  <th className="border-r border-black p-2 font-bold w-24">
+                    指定到貨日
+                  </th>
+                  <th className="border-r border-black p-2 font-bold w-28">
+                    供應商
+                  </th>
+                  <th className="border-r border-black p-2 font-bold w-20">
+                    單價
+                  </th>
+                  <th className="p-2 font-bold w-28">備註</th>
+                </tr>
+              </thead>
+              <tbody>
+                {previewItems.map((item, idx) => (
+                  <tr key={idx} className="border-b border-black h-9">
+                    <td className="border-r border-black p-1">{idx + 1}</td>
+                    <td className="border-r border-black p-1 text-left px-2">
+                      {item.material_name || ""}{" "}
+                      {item.in_stock_spec ? `(${item.in_stock_spec})` : ""}
+                    </td>
+                    <td className="border-r border-black p-1 font-mono">
+                      {item.quantity
+                        ? `${formatDisplayNum(item.quantity)} ${item.unit || ""}`
+                        : ""}
+                    </td>
+                    <td className="border-r border-black p-1">
+                      {item.expected_delivery_date || ""}
+                    </td>
+                    <td className="border-r border-black p-1">
+                      {item.provider_name || ""}
+                    </td>
+                    <td className="border-r border-black p-1 font-mono">
+                      {item.purchased_price !== undefined &&
+                      item.purchased_price !== ""
+                        ? `$${formatDisplayNum(item.purchased_price)}`
+                        : ""}
+                    </td>
+                    <td className="p-1 text-left px-2">{item.remark || ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="flex justify-between items-end mt-4 px-2 font-bold text-sm">
+              <div className="w-1/3">主管：</div>
+              <div className="w-1/3">採購：</div>
+              <div className="w-1/3">
+                請購：
+                <span className="ml-2 border-b border-black min-w-[80px] inline-block text-center">
+                  {draftData.applicant || ""}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="px-6 py-4 border-t border-slate-100 bg-white flex justify-end gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={isSubmitting}
+            className="px-6 py-2.5 border border-slate-200 rounded-xl text-slate-600 font-bold hover:bg-slate-50 transition-all text-sm"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={isSubmitting}
+            className="px-8 py-2.5 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 shadow-md transition-all text-sm disabled:opacity-50"
+          >
+            {isSubmitting ? "建立中..." : "新增"}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+};
+
+// ==========================================
 // 🌟 列印 Template - 進貨單 (C-34 格式 - A4 橫向 landscape)
 // ==========================================
 const PurchaseStockedReceivingPrintTemplate = ({
@@ -421,7 +574,6 @@ const PurchaseStockedReceivingPrintTemplate = ({
             key={pId}
             className={`w-full ${index < arr.length - 1 ? "page-break" : ""}`}
           >
-            {/* Header 表頭 */}
             <div className="flex justify-between items-end mb-1 border-b border-black pb-2">
               <div className="w-1/3 text-[11px] leading-tight font-bold">
                 桃園市觀音區崙坪里1鄰1-10號
@@ -442,7 +594,6 @@ const PurchaseStockedReceivingPrintTemplate = ({
               </div>
             </div>
 
-            {/* 廠商與訂單資訊區塊 */}
             <div className="border border-black text-[12px] mb-1 flex flex-col font-bold">
               <div className="flex border-b border-black">
                 <div className="w-[35%] border-r border-black p-1 truncate">
@@ -497,7 +648,6 @@ const PurchaseStockedReceivingPrintTemplate = ({
               </div>
             </div>
 
-            {/* 進貨明細表格 */}
             <table className="w-full border-collapse border border-black text-center text-[11px] font-bold">
               <thead>
                 <tr className="border-b border-black">
@@ -634,7 +784,6 @@ const PurchaseStockedReceivingPrintTemplate = ({
               </tfoot>
             </table>
 
-            {/* 驗收標準與備註 */}
             <div className="border border-t-0 border-black p-1.5 text-[10px] leading-snug font-bold">
               <div className="flex justify-between items-start">
                 <div className="w-[75%]">
@@ -664,7 +813,6 @@ const PurchaseStockedReceivingPrintTemplate = ({
               </div>
             </div>
 
-            {/* 簽核欄位 */}
             <div className="flex justify-between items-end mt-3 px-4 font-bold text-[12px]">
               <div>
                 審 核：
@@ -959,6 +1107,461 @@ const PurchaseOrderPrintTemplate = ({ data, providers, materials }) => {
   );
 };
 
+// ==========================================
+// 🌟 Shortage List 分頁元件（依 material_id 彙整 + 勾選展開請購表單 + 單筆/全部送出 + 預覽）
+// ==========================================
+const ShortageListTabView = ({
+  shortageRows,
+  materials,
+  materialProviders,
+  applicantName,
+  onOpenPreviewModal,
+  onFetchPriceSuggestions,
+}) => {
+  const [checkedIds, setCheckedIds] = useState([]);
+  const [draftsByMatId, setDraftsByMatId] = useState({});
+
+  const toggleCheck = (row) => {
+    const key = String(row.material_id);
+    setCheckedIds((prev) => {
+      if (prev.includes(key)) {
+        return prev.filter((id) => id !== key);
+      }
+      setDraftsByMatId((dPrev) => {
+        if (dPrev[key]) return dPrev;
+        const totalShort = Number(row.total_shortage_qty) || 0;
+        const parsed = parseSpecString("", row.unit || "KG");
+        const auxQty = parsed ? parsed.auxQuantity : "";
+        const auxUnit = parsed ? parsed.auxUnit : "";
+        const pkgQty =
+          auxQty && Number(auxQty) > 0
+            ? formatDisplayNum(totalShort / Number(auxQty))
+            : "";
+
+        return {
+          ...dPrev,
+          [key]: {
+            material_id: row.material_id,
+            material_code: row.material_code,
+            material_name: row.material_name,
+            material_provider_id: null,
+            provider_name: null,
+            in_stock_spec: "",
+            package_qty: pkgQty,
+            aux_unit: auxUnit,
+            aux_quantity: auxQty,
+            quantity: formatDisplayNum(totalShort),
+            unit: row.unit || "KG",
+            purchased_price: "",
+            expected_delivery_date: "",
+            remark: `缺料 MRP: ${(row.mrp_ids || []).join(", ")}`,
+            is_done: false,
+          },
+        };
+      });
+      return [...prev, key];
+    });
+  };
+
+  const updateDraftField = (matKey, field, value) => {
+    setDraftsByMatId((prev) => {
+      const current = prev[matKey] || {};
+      const updated = { ...current, [field]: value };
+
+      if (field === "in_stock_spec" && value) {
+        const parsed = parseSpecString(value, updated.unit || "KG");
+        if (parsed) {
+          updated.aux_quantity = parsed.auxQuantity;
+          updated.aux_unit = parsed.auxUnit;
+        }
+      }
+      if (["package_qty", "aux_quantity", "in_stock_spec"].includes(field)) {
+        const pq = parseFloat(updated.package_qty) || 0;
+        const aq = parseFloat(updated.aux_quantity) || 0;
+        if (pq > 0 && aq > 0) {
+          updated.quantity = formatDisplayNum(pq * aq);
+        }
+      }
+      return { ...prev, [matKey]: updated };
+    });
+  };
+
+  const buildPayloadFromDrafts = (targetKeys) => {
+    const today = new Date().toISOString().split("T")[0];
+    const items = targetKeys.map((k) => {
+      const d = draftsByMatId[k] || {};
+      const matchedMat = materials.find(
+        (m) => String(m.id) === String(d.material_id),
+      );
+      return {
+        material_id: d.material_id,
+        material_name: d.material_name || matchedMat?.name || "",
+        material_provider_id: d.material_provider_id || null,
+        provider_name: d.provider_name || "",
+        in_stock_spec: d.in_stock_spec || "",
+        package_qty: d.package_qty || "",
+        aux_unit: d.aux_unit || "",
+        aux_quantity: d.aux_quantity || "",
+        quantity: d.quantity || "",
+        unit: d.unit || matchedMat?.unit || "KG",
+        purchased_price:
+          d.purchased_price !== undefined && d.purchased_price !== ""
+            ? d.purchased_price
+            : "0",
+        expected_delivery_date: d.expected_delivery_date || null,
+        remark: d.remark || "",
+        is_done: false,
+      };
+    });
+
+    return {
+      request_date: today,
+      applicant: applicantName || "",
+      status: "waiting",
+      items,
+      invoices_payload: [],
+      removed_invoice_ids: [],
+    };
+  };
+
+  const checkedRows = useMemo(
+    () =>
+      shortageRows.filter((r) => checkedIds.includes(String(r.material_id))),
+    [shortageRows, checkedIds],
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-200">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6 pb-4 border-b border-slate-100">
+          <div>
+            <h3 className="text-xl font-extrabold text-slate-900">
+              缺料清單（依物料彙整）
+            </h3>
+            <p className="text-xs text-slate-500 font-semibold mt-1">
+              勾選左側物料即可於下方填寫請購單明細；點擊右側 MRP
+              單號可另開分頁前往 /requirement
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={checkedIds.length === 0}
+            onClick={() =>
+              onOpenPreviewModal(buildPayloadFromDrafts(checkedIds))
+            }
+            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-sm inline-flex items-center gap-2 transition-all"
+          >
+            <Send size={16} /> 一次送出全部 ({checkedIds.length})
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-slate-500 font-bold bg-slate-50/70">
+                <th className="py-3 px-4 w-12 text-center">選取</th>
+                <th className="py-3 px-4 w-32">物料代號</th>
+                <th className="py-3 px-4">物料名稱</th>
+                <th className="py-3 px-4 text-right w-40">所需物料重量總和</th>
+                <th className="py-3 px-4">相關 MRP 單號</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {shortageRows.length > 0 ? (
+                shortageRows.map((row) => {
+                  const key = String(row.material_id);
+                  const isChecked = checkedIds.includes(key);
+                  return (
+                    <tr
+                      key={key}
+                      className={`transition-colors ${isChecked ? "bg-blue-50/50" : "hover:bg-slate-50"}`}
+                    >
+                      <td className="py-3.5 px-4 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleCheck(row)}
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                      </td>
+                      <td className="py-3.5 px-4 font-mono font-bold text-slate-600">
+                        {row.material_code || "-"}
+                      </td>
+                      <td className="py-3.5 px-4 font-bold text-slate-900">
+                        {row.material_name}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-mono font-black text-amber-700">
+                        {formatDisplayNum(row.total_shortage_qty)}{" "}
+                        <span className="text-xs font-bold text-slate-500">
+                          {row.unit || "KG"}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(row.mrp_ids || []).map((mrpId) => (
+                            <a
+                              key={mrpId}
+                              href="/requirement"
+                              // TODO: 補上 /requirement 頁面對應的 anchor（例如 #mrp-${mrpId} 或 query 參數）
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 font-mono text-xs font-bold"
+                            >
+                              <span>{mrpId}</span>
+                              <ExternalLink size={12} />
+                            </a>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="py-16 text-center text-slate-400 font-bold"
+                  >
+                    目前無缺料物料資料
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 每勾選一筆缺料資料，下方自動出現請購單 form 內容 */}
+      {checkedRows.length > 0 && (
+        <div className="space-y-5">
+          {checkedRows.map((row, idx) => {
+            const key = String(row.material_id);
+            const item = draftsByMatId[key] || {};
+            const isWeight = ["KG", "K", "G", "L", "ML"].includes(
+              (item.unit || "KG").toUpperCase(),
+            );
+            const auxLabel = isWeight ? "單件基本重" : "單件基本數";
+            const totalLabel = isWeight ? "總基本重量" : "總基本數量";
+
+            return (
+              <div
+                key={key}
+                className="bg-white border border-slate-200 rounded-[2rem] p-7 shadow-sm"
+              >
+                <div className="flex flex-wrap justify-between items-center mb-6 pb-4 border-b border-slate-100 gap-3">
+                  <h4 className="font-extrabold text-slate-800 flex items-center gap-3 text-lg">
+                    <span className="bg-blue-50 text-blue-700 w-9 h-9 flex items-center justify-center rounded-full text-sm border border-blue-200">
+                      {idx + 1}
+                    </span>
+                    <span>
+                      [{item.material_code}] {item.material_name}
+                    </span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenPreviewModal(buildPayloadFromDrafts([key]))
+                    }
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-sm inline-flex items-center gap-1.5 transition-all"
+                  >
+                    <Send size={14} /> 送出此筆請購單
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-bold text-slate-500 mb-2 ml-1">
+                      供應商 <span className="text-red-500">*</span>
+                    </label>
+                    <SearchableDropdown
+                      value={item.material_provider_id}
+                      options={materialProviders}
+                      onChange={(opt) => {
+                        updateDraftField(key, "material_provider_id", opt.id);
+                        updateDraftField(key, "provider_name", opt.name);
+                        onFetchPriceSuggestions(
+                          key,
+                          item.material_id,
+                          opt.id,
+                          (price) =>
+                            updateDraftField(key, "purchased_price", price),
+                        );
+                      }}
+                      placeholder="選擇供應商..."
+                    />
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-bold text-slate-500 mb-2 ml-1">
+                      原物料名稱
+                    </label>
+                    <input
+                      type="text"
+                      readOnly
+                      value={`[${item.material_code || ""}] ${item.material_name || ""}`}
+                      className="w-full px-4 py-3 bg-slate-100 border border-slate-200 rounded-xl text-[15px] font-bold text-slate-700"
+                    />
+                  </div>
+
+                  <div className="lg:col-span-4 grid grid-cols-1 md:grid-cols-4 gap-5 bg-slate-50/70 p-5 rounded-3xl border border-slate-100">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2 ml-1">
+                        下單規格
+                      </label>
+                      <input
+                        type="text"
+                        value={item.in_stock_spec || ""}
+                        onChange={(e) =>
+                          updateDraftField(key, "in_stock_spec", e.target.value)
+                        }
+                        placeholder="10KG/桶、1KG/袋"
+                        className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-[15px] font-bold outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2 ml-1">
+                        採購件數 <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={item.package_qty ?? ""}
+                        onChange={(e) =>
+                          updateDraftField(key, "package_qty", e.target.value)
+                        }
+                        className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-[15px] font-mono font-bold outline-none"
+                      />
+                    </div>
+                    <div className="flex gap-3">
+                      <div className="w-1/2">
+                        <label className="block text-xs font-bold text-slate-500 mb-2 ml-1">
+                          輔助單位
+                        </label>
+                        <input
+                          type="text"
+                          value={item.aux_unit || ""}
+                          onChange={(e) =>
+                            updateDraftField(key, "aux_unit", e.target.value)
+                          }
+                          className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-[15px] font-bold outline-none"
+                        />
+                      </div>
+                      <div className="w-1/2">
+                        <label className="block text-xs font-bold text-slate-500 mb-2 ml-1 truncate">
+                          {auxLabel}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={item.aux_quantity ?? ""}
+                          onChange={(e) =>
+                            updateDraftField(
+                              key,
+                              "aux_quantity",
+                              e.target.value,
+                            )
+                          }
+                          className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-[15px] font-mono font-bold outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex gap-3">
+                      <div className="flex-1">
+                        <label className="block text-xs font-extrabold text-blue-700 mb-2 ml-1 truncate">
+                          {totalLabel} {item.unit ? `(${item.unit})` : ""}{" "}
+                          <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={item.quantity ?? ""}
+                          onChange={(e) =>
+                            updateDraftField(key, "quantity", e.target.value)
+                          }
+                          className="w-full px-4 py-3 border rounded-xl text-[15px] outline-none font-mono font-black border-blue-200 bg-blue-50 text-blue-900"
+                        />
+                      </div>
+                      <div className="w-20">
+                        <label className="block text-xs font-bold text-slate-500 mb-2 ml-1 text-center">
+                          單位
+                        </label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={item.unit || "KG"}
+                          className="w-full px-4 py-3 border border-slate-200 bg-white rounded-xl text-[15px] font-black text-slate-600 text-center shadow-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-2 ml-1">
+                      基本單價 (每 {item.unit || "件"}){" "}
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-4 top-3 text-slate-400 font-bold">
+                        $
+                      </span>
+                      <input
+                        type="text"
+                        value={item.purchased_price ?? ""}
+                        placeholder="0.00"
+                        onChange={(e) =>
+                          updateDraftField(
+                            key,
+                            "purchased_price",
+                            e.target.value,
+                          )
+                        }
+                        className="w-full pl-9 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-[15px] font-mono font-bold outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-2 ml-1">
+                      指定到貨日
+                    </label>
+                    <input
+                      type="date"
+                      value={item.expected_delivery_date || ""}
+                      onChange={(e) =>
+                        updateDraftField(
+                          key,
+                          "expected_delivery_date",
+                          e.target.value,
+                        )
+                      }
+                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-[15px] font-bold outline-none"
+                    />
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-bold text-slate-500 mb-2 ml-1">
+                      備註說明
+                    </label>
+                    <input
+                      type="text"
+                      value={item.remark || ""}
+                      onChange={(e) =>
+                        updateDraftField(key, "remark", e.target.value)
+                      }
+                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-[15px] font-bold outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const RequisitionNode = ({
   req,
   isExpanded,
@@ -1217,6 +1820,9 @@ export default function PurchaseRequisitionPage() {
   const [requisitions, setRequisitions] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [materialProviders, setMaterialProviders] = useState([]);
+  const [shortageRows, setShortageRows] = useState([]);
+  const [activePageTab, setActivePageTab] = useState("requisitions"); // "requisitions" | "shortage"
+  const [previewDraftPayload, setPreviewDraftPayload] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -1241,7 +1847,6 @@ export default function PurchaseRequisitionPage() {
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // 🌟 分批收貨建立批號 Modal 狀態
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
   const [batchModalItem, setBatchModalItem] = useState(null);
   const [batchModalData, setBatchModalData] = useState({
@@ -1288,6 +1893,7 @@ export default function PurchaseRequisitionPage() {
       fetchRequisitions(),
       fetchMaterials(),
       fetchMaterialProviders(),
+      fetchShortageSummary(),
     ]);
   }, []);
 
@@ -1295,6 +1901,106 @@ export default function PurchaseRequisitionPage() {
     if (me?.full_name && !editingRequisition)
       setFormData((prev) => ({ ...prev, applicant: me.full_name }));
   }, [me, editingRequisition]);
+
+  const fetchShortageSummary = async () => {
+    try {
+      const [shortageRes, mrpRes] = await Promise.all([
+        fetchWithAuth("/api/shortage_lists"),
+        fetchWithAuth("/api/mrp"),
+      ]);
+
+      const grouped = new Map();
+
+      if (shortageRes.ok) {
+        const sJson = await shortageRes.json();
+        const sList = sJson.data || sJson.results || [];
+        sList.forEach((s) => {
+          if (String(s.status || "").toUpperCase() !== "PENDING") return;
+          const mrpCode = s.source_mrp_id_str || s.source_mrp || "";
+          (s.items || []).forEach((it) => {
+            if (it.is_purchased) return;
+            if (String(it.material_type || "").toUpperCase() === "SEMI") return;
+            const matId = it.material_id || it.material;
+            if (!matId) return;
+            const key = String(matId);
+            if (!grouped.has(key)) {
+              grouped.set(key, {
+                material_id: matId,
+                material_code: it.material_code || "",
+                material_name: it.material_name || "",
+                total_shortage_qty: 0,
+                unit: it.unit || it.material_unit || "KG",
+                mrp_ids: [],
+              });
+            }
+            const entry = grouped.get(key);
+            entry.total_shortage_qty += parseFloat(it.shortage_qty || 0) || 0;
+            if (mrpCode && !entry.mrp_ids.includes(mrpCode)) {
+              entry.mrp_ids.push(mrpCode);
+            }
+          });
+        });
+      }
+
+      if (mrpRes.ok) {
+        const mJson = await mrpRes.json();
+        const plans = mJson.data || mJson.results || [];
+        plans.forEach((plan) => {
+          if (String(plan.status || "").toLowerCase() !== "pending") return;
+
+          const infoList = Array.isArray(plan.batch_inventory_info)
+            ? plan.batch_inventory_info
+            : [];
+          infoList.forEach((matInfo) => {
+            if (String(matInfo.type || "").toUpperCase() === "SEMI") return;
+
+            const reqQty = parseFloat(matInfo.requiredQty || 0) || 0;
+            const usedSum = (matInfo.batches || []).reduce(
+              (acc, b) => acc + (parseFloat(b.used || 0) || 0),
+              0,
+            );
+            if (matInfo.isShortage || usedSum < reqQty) {
+              const shortageQty = Math.max(0, reqQty - usedSum);
+              const matchedMat = materials.find(
+                (m) =>
+                  m.code === matInfo.code || m.name === matInfo.materialName,
+              );
+              const matId =
+                matchedMat?.id || matInfo.code || matInfo.materialName;
+              const key = String(matId);
+              if (!grouped.has(key)) {
+                grouped.set(key, {
+                  material_id: matchedMat?.id || null,
+                  material_code: matInfo.code || "",
+                  material_name: matInfo.materialName || "",
+                  total_shortage_qty: 0,
+                  unit: matInfo.unit || "KG",
+                  mrp_ids: [],
+                });
+              }
+              const entry = grouped.get(key);
+              if (shortageQty > 0 && entry.total_shortage_qty === 0) {
+                entry.total_shortage_qty = shortageQty;
+              }
+              if (plan.mrp_id && !entry.mrp_ids.includes(plan.mrp_id)) {
+                entry.mrp_ids.push(plan.mrp_id);
+              }
+            }
+          });
+        });
+      }
+
+      setShortageRows(Array.from(grouped.values()));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    if (materials.length > 0) {
+      fetchShortageSummary();
+    }
+  }, [materials]);
 
   const fetchRequisitions = async () => {
     setLoading(true);
@@ -1429,7 +2135,6 @@ export default function PurchaseRequisitionPage() {
           matchedSavedByName.get(it.material_name);
         const isDone = Boolean(it.is_done);
 
-        // 已經在其他發票完成（is_done）但不屬於這張發票的品項，不顯示在這張發票中
         if (isDone && !saved) {
           return null;
         }
@@ -1565,6 +2270,38 @@ export default function PurchaseRequisitionPage() {
     });
   };
 
+  const handleConfirmShortagePreviewCreate = async () => {
+    if (!previewDraftPayload || !previewDraftPayload.items?.length) return;
+    setIsSubmitting(true);
+    try {
+      const payload = {
+        ...previewDraftPayload,
+        applicant: previewDraftPayload.applicant || me?.full_name || "系統經辦",
+        items: previewDraftPayload.items.map(
+          ({ material_name, provider_name, ...rest }) => ({
+            ...rest,
+            expected_delivery_date: rest.expected_delivery_date || null,
+          }),
+        ),
+      };
+
+      const res = await fetchWithAuth("/api/purchase_requisitions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error("建立請購單失敗");
+      setPreviewDraftPayload(null);
+      await fetchRequisitions();
+      setActivePageTab("requisitions");
+      showAlert("建立成功", "已成功建立物料請購單。", "success");
+    } catch (err) {
+      showAlert("建立失敗", err.message, "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!formData.applicant || !formData.request_date)
@@ -1638,7 +2375,6 @@ export default function PurchaseRequisitionPage() {
     }
   };
 
-  // 🌟 開啟分批收貨建立批號 Modal
   const handleOpenBatchModal = (item) => {
     setBatchModalItem(item);
     const remainingKg = Math.max(
@@ -1655,7 +2391,6 @@ export default function PurchaseRequisitionPage() {
     setIsBatchModalOpen(true);
   };
 
-  // 🌟 提交分批收貨建立批號
   const handleBatchModalSubmit = async (e) => {
     e.preventDefault();
     if (!batchModalData.batch_number || !batchModalData.original_qty) {
@@ -1765,6 +2500,36 @@ export default function PurchaseRequisitionPage() {
     }
   };
 
+  const handleShortagePriceSuggestion = async (
+    _key,
+    material_id,
+    provider_id,
+    onPriceResolved,
+  ) => {
+    if (!material_id) return;
+    try {
+      const params = new URLSearchParams({ material_id });
+      if (provider_id) params.append("provider_id", provider_id);
+
+      const res = await fetchWithAuth(
+        `/api/purchase_requisitions/prev_purchase_price?${params.toString()}`,
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const latestPrice = json?.data?.latest_price;
+        if (
+          latestPrice !== null &&
+          latestPrice !== undefined &&
+          onPriceResolved
+        ) {
+          onPriceResolved(latestPrice);
+        }
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
   const handleItemChange = (index, field, value) => {
     setFormData((prev) => {
       const newItems = [...prev.items];
@@ -1812,6 +2577,31 @@ export default function PurchaseRequisitionPage() {
               高效管理廠內食材與包材進貨流程，支援分批收貨、獨立批號與彈性發票登打
             </p>
           </div>
+          <div className="flex items-center gap-2 bg-slate-200/70 p-1.5 rounded-2xl">
+            <button
+              type="button"
+              onClick={() => setActivePageTab("requisitions")}
+              className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                activePageTab === "requisitions"
+                  ? "bg-white text-blue-600 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              請購單列表
+            </button>
+            <button
+              type="button"
+              onClick={() => setActivePageTab("shortage")}
+              className={`px-4 py-2 rounded-xl text-sm font-bold transition-all inline-flex items-center gap-1.5 ${
+                activePageTab === "shortage"
+                  ? "bg-white text-blue-600 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <ListChecks size={16} />
+              <span>缺料清單 ({shortageRows.length})</span>
+            </button>
+          </div>
         </div>
 
         <div className="bg-blue-50/80 text-blue-800 text-sm p-4 rounded-2xl mb-6 border border-blue-100/50 shadow-sm">
@@ -1841,122 +2631,142 @@ export default function PurchaseRequisitionPage() {
           </div>
         )}
 
-        <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-200 mb-8">
-          <div className="flex flex-col md:flex-row justify-between items-center gap-5">
-            <div className="flex flex-col sm:flex-row gap-4 w-full md:w-auto items-center">
-              <div className="relative w-full sm:w-72">
-                <Search
-                  size={18}
-                  className="absolute left-4 top-3 text-slate-400"
-                />
-                <input
-                  type="text"
-                  placeholder="搜尋原物料名稱..."
-                  value={searchMaterial}
-                  onChange={(e) => setSearchMaterial(e.target.value)}
-                  className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all duration-200 font-medium placeholder-slate-400"
-                />
-              </div>
-              <select
-                value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value)}
-                className="w-full sm:w-48 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all duration-200 font-bold text-slate-700"
-              >
-                <option value="ALL">全部狀態</option>
-                <option value="WAITING">等待進貨</option>
-                <option value="STOCKED">已經入庫</option>
-              </select>
-              {(searchMaterial || filterStatus !== "ALL") && (
+        {activePageTab === "shortage" ? (
+          <ShortageListTabView
+            shortageRows={shortageRows}
+            materials={materials}
+            materialProviders={materialProviders}
+            applicantName={me?.full_name || ""}
+            onOpenPreviewModal={(draft) => setPreviewDraftPayload(draft)}
+            onFetchPriceSuggestions={handleShortagePriceSuggestion}
+          />
+        ) : (
+          <>
+            <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-200 mb-8">
+              <div className="flex flex-col md:flex-row justify-between items-center gap-5">
+                <div className="flex flex-col sm:flex-row gap-4 w-full md:w-auto items-center">
+                  <div className="relative w-full sm:w-72">
+                    <Search
+                      size={18}
+                      className="absolute left-4 top-3 text-slate-400"
+                    />
+                    <input
+                      type="text"
+                      placeholder="搜尋原物料名稱..."
+                      value={searchMaterial}
+                      onChange={(e) => setSearchMaterial(e.target.value)}
+                      className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all duration-200 font-medium placeholder-slate-400"
+                    />
+                  </div>
+                  <select
+                    value={filterStatus}
+                    onChange={(e) => setFilterStatus(e.target.value)}
+                    className="w-full sm:w-48 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all duration-200 font-bold text-slate-700"
+                  >
+                    <option value="ALL">全部狀態</option>
+                    <option value="WAITING">等待進貨</option>
+                    <option value="STOCKED">已經入庫</option>
+                  </select>
+                  {(searchMaterial || filterStatus !== "ALL") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchMaterial("");
+                        setFilterStatus("ALL");
+                      }}
+                      className="text-sm text-slate-400 hover:text-red-500 font-bold transition-colors ml-2"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearchMaterial("");
-                    setFilterStatus("ALL");
-                  }}
-                  className="text-sm text-slate-400 hover:text-red-500 font-bold transition-colors ml-2"
+                  onClick={() => openModal()}
+                  className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl shadow-[0_4px_12px_rgba(37,99,235,0.2)] transition-all duration-200 text-sm font-bold w-full md:w-auto hover:shadow-[0_6px_16px_rgba(37,99,235,0.3)] hover:-translate-y-0.5"
                 >
-                  清除
+                  + 新增請購單
                 </button>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 sm:p-8 rounded-3xl shadow-sm border border-slate-200 min-h-[500px] flex flex-col justify-between">
+              <div>
+                {paginatedRequisitions.length > 0 ? (
+                  <div>
+                    {paginatedRequisitions.map((req) => (
+                      <RequisitionNode
+                        key={req.id}
+                        req={req}
+                        isExpanded={expandedRows.includes(req.id)}
+                        toggleExpand={toggleRowExpand}
+                        onEdit={openModal}
+                        onDelete={handleDelete}
+                        onPrint={handlePrint}
+                        onOpenBatchModal={handleOpenBatchModal}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="py-24 text-center flex flex-col items-center justify-center">
+                    <div className="w-16 h-16 bg-slate-50 text-slate-300 rounded-full flex items-center justify-center mb-5 border border-slate-100">
+                      <Search size={32} />
+                    </div>
+                    <span className="text-slate-400 font-bold text-lg">
+                      找不到符合條件的請購單資料
+                    </span>
+                  </div>
+                )}
+              </div>
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between border-t border-slate-100 pt-6 mt-6 px-4">
+                  <div className="text-sm text-slate-500 font-bold">
+                    顯示第 {startIndex + 1} 到{" "}
+                    {Math.min(
+                      currentPage * ITEMS_PER_PAGE,
+                      filteredRequisitions.length,
+                    )}{" "}
+                    筆， 共 {filteredRequisitions.length} 筆
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCurrentPage((prev) => Math.max(prev - 1, 1))
+                      }
+                      disabled={currentPage === 1}
+                      className="p-2 border border-slate-200 rounded-xl bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 shadow-sm transition-all"
+                    >
+                      <ChevronLeft size={18} />
+                    </button>
+                    <span className="text-sm font-black text-slate-700 px-2">
+                      {currentPage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCurrentPage((prev) => Math.min(prev + 1, totalPages))
+                      }
+                      disabled={currentPage === totalPages}
+                      className="p-2 border border-slate-200 rounded-xl bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 shadow-sm transition-all"
+                    >
+                      <ChevronRight size={18} />
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => openModal()}
-              className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl shadow-[0_4px_12px_rgba(37,99,235,0.2)] transition-all duration-200 text-sm font-bold w-full md:w-auto hover:shadow-[0_6px_16px_rgba(37,99,235,0.3)] hover:-translate-y-0.5"
-            >
-              + 新增請購單
-            </button>
-          </div>
-        </div>
+          </>
+        )}
 
-        <div className="bg-white p-4 sm:p-8 rounded-3xl shadow-sm border border-slate-200 min-h-[500px] flex flex-col justify-between">
-          <div>
-            {paginatedRequisitions.length > 0 ? (
-              <div>
-                {paginatedRequisitions.map((req) => (
-                  <RequisitionNode
-                    key={req.id}
-                    req={req}
-                    isExpanded={expandedRows.includes(req.id)}
-                    toggleExpand={toggleRowExpand}
-                    onEdit={openModal}
-                    onDelete={handleDelete}
-                    onPrint={handlePrint}
-                    onOpenBatchModal={handleOpenBatchModal}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="py-24 text-center flex flex-col items-center justify-center">
-                <div className="w-16 h-16 bg-slate-50 text-slate-300 rounded-full flex items-center justify-center mb-5 border border-slate-100">
-                  <Search size={32} />
-                </div>
-                <span className="text-slate-400 font-bold text-lg">
-                  找不到符合條件的請購單資料
-                </span>
-              </div>
-            )}
-          </div>
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-slate-100 pt-6 mt-6 px-4">
-              <div className="text-sm text-slate-500 font-bold">
-                顯示第 {startIndex + 1} 到{" "}
-                {Math.min(
-                  currentPage * ITEMS_PER_PAGE,
-                  filteredRequisitions.length,
-                )}{" "}
-                筆， 共 {filteredRequisitions.length} 筆
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.max(prev - 1, 1))
-                  }
-                  disabled={currentPage === 1}
-                  className="p-2 border border-slate-200 rounded-xl bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 shadow-sm transition-all"
-                >
-                  <ChevronLeft size={18} />
-                </button>
-                <span className="text-sm font-black text-slate-700 px-2">
-                  {currentPage} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.min(prev + 1, totalPages))
-                  }
-                  disabled={currentPage === totalPages}
-                  className="p-2 border border-slate-200 rounded-xl bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 shadow-sm transition-all"
-                >
-                  <ChevronRight size={18} />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <ShortageRequisitionPreviewModal
+          isOpen={Boolean(previewDraftPayload)}
+          draftData={previewDraftPayload}
+          onCancel={() => setPreviewDraftPayload(null)}
+          onConfirm={handleConfirmShortagePreviewCreate}
+          isSubmitting={isSubmitting}
+        />
 
-        {/* 🌟 登錄收貨批號 Modal */}
         {isBatchModalOpen && batchModalItem && (
           <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-[2rem] p-8 w-full max-w-md shadow-2xl flex flex-col max-h-[90vh]">
@@ -2167,7 +2977,6 @@ export default function PurchaseRequisitionPage() {
                     </div>
                   </div>
 
-                  {/* 🌟 彈性登打進貨發票資訊區塊 */}
                   <div className="mb-8 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
                     <div className="flex justify-between items-center mb-4 pb-2 border-b border-slate-100">
                       <h4 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
@@ -2176,7 +2985,6 @@ export default function PurchaseRequisitionPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          // 排除已 is_done 以及已經在其他發票卡片被勾選的品項
                           const alreadyAssignedIds = new Set();
                           const alreadyAssignedNames = new Set();
                           (formData.invoices_payload || []).forEach((inv) => {

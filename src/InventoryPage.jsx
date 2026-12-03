@@ -875,11 +875,16 @@ export default function InventoryPage() {
           <ul className="list-disc list-inside space-y-1 ml-6 text-slate-700 font-medium">
             <li>
               透過雙層結構將<strong>物料</strong>與<strong>批號庫存</strong>
-              分群顯示，支援<strong>多維度過濾</strong>。
+              分群顯示，支援<strong>各式條件過濾</strong>。
             </li>
             <li>
               若批號對應之<strong>請購單尚未完整收貨完畢</strong>
               ，系統將自動顯示提醒標籤。
+            </li>
+            <li>
+              若有該批號使用於<strong>客戶訂購單</strong>或是未完成的
+              <strong>生產單</strong>時，需<strong>手動替換其他批號</strong>
+              後才能作廢。
             </li>
           </ul>
         </div>
@@ -905,7 +910,7 @@ export default function InventoryPage() {
                   onChange={(e) => setShowDisposedOnly(e.target.checked)}
                   className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                 />
-                <span>顯示有 disposal 的批號</span>
+                <span>顯示已經處置的批號</span>
               </label>
 
               {/* 🌟 快速篩選按鈕與即時筆數提示 */}

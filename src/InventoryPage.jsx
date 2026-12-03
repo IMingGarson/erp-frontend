@@ -9,6 +9,16 @@ import {
   Calendar,
   Filter,
   AlertCircle,
+  History,
+  Loader2,
+  Lock,
+  Ban,
+  RotateCcw,
+  Trash2,
+  CheckCircle2,
+  FileText,
+  Factory,
+  ExternalLink,
 } from "lucide-react";
 import CustomDialog from "./components/customDialog";
 import { fetchWithAuth } from "./utils/fetchWithAuth";
@@ -60,6 +70,170 @@ const formatDisplayNum = (val) => {
   if (val === null || val === undefined || val === "") return "";
   const num = Number(val);
   return isNaN(num) ? val : parseFloat(num.toFixed(2)).toString();
+};
+
+const formatLogTime = (ts) => {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return String(ts);
+  return d.toLocaleString("zh-TW", { hour12: false });
+};
+
+// ==========================================
+// 🌟 Apple 風格：單一處置動作選單 (Popover Menu)
+// ==========================================
+const BatchActionMenu = ({
+  disabled,
+  isLocked,
+  isDisposed,
+  onSelectAction,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState({});
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+
+  const handleToggle = (e) => {
+    e.stopPropagation();
+    if (disabled) return;
+    if (!open && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      setMenuStyle({
+        top: `${rect.bottom + 6}px`,
+        right: `${window.innerWidth - rect.right}px`,
+      });
+    }
+    setOpen((prev) => !prev);
+  };
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (menuRef.current && menuRef.current.contains(e.target)) return;
+      if (btnRef.current && btnRef.current.contains(e.target)) return;
+      if (open) setOpen(false);
+    };
+    const handleScroll = () => {
+      if (open) setOpen(false);
+    };
+    if (open) {
+      document.addEventListener("mousedown", handleOutside);
+      document.addEventListener("scroll", handleScroll, true);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [open]);
+
+  if (isDisposed) {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-400 border border-slate-200/80 select-none">
+        已處置
+      </span>
+    );
+  }
+
+  if (isLocked) {
+    return (
+      <span
+        title="此批號正被未完成單據佔用，無法執行處置"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100/80 text-slate-400 border border-slate-200/80 select-none"
+      >
+        <Lock size={12} />
+        <span>鎖定中</span>
+      </span>
+    );
+  }
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        disabled={disabled}
+        onClick={handleToggle}
+        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 ${
+          open
+            ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+            : "bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50 hover:border-slate-300 shadow-2xs"
+        } disabled:opacity-40 disabled:cursor-not-allowed`}
+      >
+        <span>處置</span>
+        <ChevronDown
+          size={13}
+          className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={menuStyle}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed w-56 bg-white/95 backdrop-blur-xl border border-slate-200/90 rounded-2xl shadow-[0_12px_32px_rgba(15,23,42,0.12)] p-1.5 z-[99999] animate-in fade-in zoom-in-95 duration-150"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onSelectAction("ZERO");
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-amber-50/80 transition-colors flex items-start gap-2.5 group"
+            >
+              <RotateCcw size={15} className="text-amber-600 mt-0.5 shrink-0" />
+              <div>
+                <div className="text-xs font-bold text-slate-800 group-hover:text-amber-800">
+                  庫存歸零
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  將剩餘庫存設為 0，保留批號
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onSelectAction("SCRAP");
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-red-50/80 transition-colors flex items-start gap-2.5 group"
+            >
+              <Trash2 size={15} className="text-red-600 mt-0.5 shrink-0" />
+              <div>
+                <div className="text-xs font-bold text-slate-800 group-hover:text-red-700">
+                  批號報廢
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  標記為報廢並停用此批號
+                </div>
+              </div>
+            </button>
+
+            <div className="my-1 border-t border-slate-100" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onSelectAction("DISABLE");
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100/80 transition-colors flex items-start gap-2.5 group"
+            >
+              <Ban size={15} className="text-slate-500 mt-0.5 shrink-0" />
+              <div>
+                <div className="text-xs font-bold text-slate-700">停用批號</div>
+                <div className="text-[11px] text-slate-400">
+                  從可用批號清單中隱藏停用
+                </div>
+              </div>
+            </button>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
 };
 
 // ==========================================
@@ -223,6 +397,8 @@ const CustomDropdown = ({
 export default function InventoryPage() {
   const [batches, setBatches] = useState([]);
   const [materials, setMaterials] = useState([]);
+  const [batchUsageMap, setBatchUsageMap] = useState({});
+  const [loadingUsageIds, setLoadingUsageIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -235,6 +411,8 @@ export default function InventoryPage() {
 
   // 🌟 快速篩選按鈕狀態：是否僅顯示包含未收貨完畢批號的物料
   const [filterNotFullyReceived, setFilterNotFullyReceived] = useState(false);
+  // 🌟 Toggle Checkbox：是否僅顯示有 disposal 處置紀錄的批號
+  const [showDisposedOnly, setShowDisposedOnly] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [expandedMaterials, setExpandedMaterials] = useState([]);
@@ -287,17 +465,160 @@ export default function InventoryPage() {
     Promise.all([fetchBatches(), fetchMaterials()]);
   }, []);
 
+  const fetchSingleBatchUsage = async (batch) => {
+    if (!batch) return;
+    const bNum = String(batch.batch_number || "").trim();
+    const bId = batch.id;
+    const idKey = bId ? `id_${bId}` : null;
+    const numKey = bNum ? `num_${bNum}` : null;
+
+    if (
+      (idKey && batchUsageMap[idKey]) ||
+      (numKey && batchUsageMap[numKey]) ||
+      (bId && loadingUsageIds.includes(bId))
+    ) {
+      return;
+    }
+
+    if (bId) {
+      setLoadingUsageIds((prev) =>
+        prev.includes(bId) ? prev : [...prev, bId],
+      );
+    }
+
+    try {
+      const params = new URLSearchParams();
+      if (bNum) params.append("batch_number", bNum);
+      if (bId) params.append("batch_id", String(bId));
+
+      const res = await fetchWithAuth(
+        `/api/batches/active_usage?${params.toString()}`,
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const payload = json.data || json || {};
+        const info = {
+          has_active_usage: Boolean(payload.has_active_usage),
+          affected_mrps: Array.isArray(payload.affected_mrps)
+            ? payload.affected_mrps
+            : [],
+          affected_production_orders: Array.isArray(
+            payload.affected_production_orders,
+          )
+            ? payload.affected_production_orders
+            : [],
+        };
+        setBatchUsageMap((prev) => {
+          const next = { ...prev };
+          if (idKey) next[idKey] = info;
+          if (numKey) next[numKey] = info;
+          return next;
+        });
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      if (bId) {
+        setLoadingUsageIds((prev) => prev.filter((item) => item !== bId));
+      }
+    }
+  };
+
+  const toggleBatchExpand = (batch) => {
+    if (!batch) return;
+    const key = batch.id;
+    setExpandedBatches((prev) => {
+      const isCurrentlyExpanded = prev.includes(key);
+      if (!isCurrentlyExpanded) {
+        fetchSingleBatchUsage(batch);
+        return [...prev, key];
+      }
+      return prev.filter((item) => item !== key);
+    });
+  };
+
   const fetchBatches = async () => {
     setLoading(true);
     try {
       const res = await fetchWithAuth("/api/batches");
       if (!res.ok) throw new Error("無法載入批號資料");
-      setBatches((await res.json()).data || []);
+      const list = (await res.json()).data || [];
+      setBatches(list);
+      setBatchUsageMap({});
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleDisposeBatch = (batch, actionType) => {
+    if (
+      (batch.disposal_type && batch.disposal_type !== "NONE") ||
+      batch.is_active === false
+    ) {
+      showAlert("無法操作", "此批號已完成處置或已停用。", "warning");
+      return;
+    }
+
+    const usageInfo = batchUsageMap[`id_${batch.id}`] ||
+      batchUsageMap[`num_${batch.batch_number}`] || {
+        has_active_usage: false,
+        affected_mrps: [],
+        affected_production_orders: [],
+      };
+
+    if (
+      usageInfo.has_active_usage ||
+      usageInfo.affected_mrps.length > 0 ||
+      usageInfo.affected_production_orders.length > 0
+    ) {
+      showAlert(
+        "無法操作",
+        "此批號目前仍有使用中的 客戶訂購單 或 生產單，無法執行處置。",
+        "warning",
+      );
+      return;
+    }
+
+    const actionLabelMap = {
+      SCRAP: "報廢",
+      ZERO: "歸零",
+      DISABLE: "停用",
+    };
+    const actionLabel = actionLabelMap[actionType] || actionType;
+
+    showConfirm(
+      `確認${actionLabel}`,
+      `確定要對批號「${batch.batch_number}」執行「${actionLabel}」嗎？`,
+      async () => {
+        closeDialog();
+        setIsSubmitting(true);
+        try {
+          const res = await fetchWithAuth(`/api/batches/${batch.id}/dispose`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action_type: actionType }),
+          });
+          const resJson = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(
+              resJson.error || resJson.message || `${actionLabel}失敗`,
+            );
+          }
+          await fetchBatches();
+          showAlert(
+            "成功",
+            `批號「${batch.batch_number}」已完成${actionLabel}`,
+            "success",
+          );
+        } catch (err) {
+          showAlert("錯誤", err.message, "error");
+        } finally {
+          setIsSubmitting(false);
+        }
+      },
+    );
   };
 
   const fetchMaterials = async () => {
@@ -331,23 +652,33 @@ export default function InventoryPage() {
   const groupedBatches = useMemo(() => {
     if (!materials || materials.length === 0) return [];
 
-    let filteredBatches = Array.isArray(batches) ? [...batches] : [];
-
-    if (searchBatchNumber) {
-      const term = searchBatchNumber.toLowerCase();
-      filteredBatches = filteredBatches.filter(
-        (b) => b.batch_number && b.batch_number.toLowerCase().includes(term),
-      );
-    }
-    if (searchDateStart) {
-      filteredBatches = filteredBatches.filter(
-        (b) => b.received_date && b.received_date >= searchDateStart,
-      );
-    }
-    if (searchDateEnd) {
-      filteredBatches = filteredBatches.filter(
-        (b) => b.received_date && b.received_date <= searchDateEnd,
-      );
+    const filteredBatches = [];
+    for (const b of Array.isArray(batches) ? batches : []) {
+      if (
+        showDisposedOnly &&
+        (!b.disposal_type || b.disposal_type === "NONE")
+      ) {
+        continue;
+      }
+      if (searchBatchNumber) {
+        const term = searchBatchNumber.toLowerCase();
+        if (!b.batch_number || !b.batch_number.toLowerCase().includes(term)) {
+          continue;
+        }
+      }
+      if (
+        searchDateStart &&
+        (!b.received_date || b.received_date < searchDateStart)
+      ) {
+        continue;
+      }
+      if (
+        searchDateEnd &&
+        (!b.received_date || b.received_date > searchDateEnd)
+      ) {
+        continue;
+      }
+      filteredBatches.push(b);
     }
 
     const nameToIdMap = {};
@@ -401,7 +732,8 @@ export default function InventoryPage() {
       searchBatchNumber ||
       searchDateStart ||
       searchDateEnd ||
-      filterNotFullyReceived,
+      filterNotFullyReceived ||
+      showDisposedOnly,
     );
 
     const result = [];
@@ -442,6 +774,7 @@ export default function InventoryPage() {
     searchDateStart,
     searchDateEnd,
     filterNotFullyReceived,
+    showDisposedOnly,
   ]);
 
   const totalPages = Math.ceil(groupedBatches.length / ITEMS_PER_PAGE) || 1;
@@ -461,6 +794,7 @@ export default function InventoryPage() {
     searchDateEnd,
     activeTab,
     filterNotFullyReceived,
+    showDisposedOnly,
   ]);
 
   const toggleMaterialExpand = (matName) => {
@@ -563,39 +897,51 @@ export default function InventoryPage() {
               <Filter size={18} className="text-blue-500" /> 搜尋與快速過濾
             </div>
 
-            {/* 🌟 快速篩選按鈕與即時筆數提示 */}
-            <button
-              type="button"
-              onClick={() => setFilterNotFullyReceived((prev) => !prev)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 border shadow-2xs ${
-                filterNotFullyReceived
-                  ? "bg-amber-500 text-white border-amber-600 shadow-amber-500/20"
-                  : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
-              }`}
-            >
-              <AlertCircle
-                size={15}
-                className={
-                  filterNotFullyReceived ? "text-white" : "text-amber-600"
-                }
-              />
-              <span>
-                {filterNotFullyReceived
-                  ? "取消篩選（顯示全部）"
-                  : "篩選尚未收貨完畢物料"}
-              </span>
-              {notFullyReceivedCount > 0 && (
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                    filterNotFullyReceived
-                      ? "bg-white text-amber-800"
-                      : "bg-amber-200 text-amber-900"
-                  }`}
-                >
-                  {notFullyReceivedCount} 筆未收齊
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer select-none transition-colors">
+                <input
+                  type="checkbox"
+                  checked={showDisposedOnly}
+                  onChange={(e) => setShowDisposedOnly(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                />
+                <span>顯示有 disposal 的批號</span>
+              </label>
+
+              {/* 🌟 快速篩選按鈕與即時筆數提示 */}
+              <button
+                type="button"
+                onClick={() => setFilterNotFullyReceived((prev) => !prev)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 border shadow-2xs ${
+                  filterNotFullyReceived
+                    ? "bg-amber-500 text-white border-amber-600 shadow-amber-500/20"
+                    : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                }`}
+              >
+                <AlertCircle
+                  size={15}
+                  className={
+                    filterNotFullyReceived ? "text-white" : "text-amber-600"
+                  }
+                />
+                <span>
+                  {filterNotFullyReceived
+                    ? "取消篩選（顯示全部）"
+                    : "篩選尚未收貨完畢物料"}
                 </span>
-              )}
-            </button>
+                {notFullyReceivedCount > 0 && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                      filterNotFullyReceived
+                        ? "bg-white text-amber-800"
+                        : "bg-amber-200 text-amber-900"
+                    }`}
+                  >
+                    {notFullyReceivedCount} 筆未收齊
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -668,6 +1014,7 @@ export default function InventoryPage() {
                 setSearchDateStart("");
                 setSearchDateEnd("");
                 setFilterNotFullyReceived(false);
+                setShowDisposedOnly(false);
               }}
               className="text-sm text-slate-400 hover:text-red-500 font-bold transition-colors"
             >
@@ -747,12 +1094,20 @@ export default function InventoryPage() {
                     </div>
 
                     {isMatExpanded && (
-                      <div className="p-4 md:p-6 border-t border-slate-100 bg-slate-50/50 space-y-4">
+                      <div className="p-4 md:p-6 border-t border-slate-100 bg-slate-50/40 space-y-3">
                         {group.batches.length > 0 ? (
                           group.batches.map((batch) => {
+                            const origNum = parseFloat(batch.original_qty) || 0;
+                            const remNum = parseFloat(batch.remaining_qty) || 0;
+                            const remainingPct =
+                              origNum > 0
+                                ? Math.min(
+                                    100,
+                                    Math.max(0, (remNum / origNum) * 100),
+                                  )
+                                : 0;
                             const isLowStock =
-                              parseFloat(batch.remaining_qty) <
-                              parseFloat(batch.original_qty) * 0.2;
+                              origNum > 0 && remNum < origNum * 0.2;
 
                             // 檢查對應之請購單是否尚未完整收貨完畢
                             const isNotFullyReceived =
@@ -762,50 +1117,314 @@ export default function InventoryPage() {
                             const prId =
                               batch.source_pr_item_detail?.requisition_id;
 
+                            const isBatchExpanded = expandedBatches.includes(
+                              batch.id,
+                            );
+                            const isLoadingThisUsage = loadingUsageIds.includes(
+                              batch.id,
+                            );
+                            const usageInfo = batchUsageMap[`id_${batch.id}`] ||
+                              batchUsageMap[`num_${batch.batch_number}`] || {
+                                has_active_usage: false,
+                                affected_mrps: [],
+                                affected_production_orders: [],
+                              };
+                            const hasBlockingOrders =
+                              usageInfo.has_active_usage ||
+                              usageInfo.affected_mrps.length > 0 ||
+                              usageInfo.affected_production_orders.length > 0;
+                            const isDisposed =
+                              Boolean(batch.disposal_type) &&
+                              batch.disposal_type !== "NONE";
+                            const isActionDisabled =
+                              isSubmitting ||
+                              hasBlockingOrders ||
+                              batch.is_active === false ||
+                              isDisposed;
+
+                            const batchLogs = Array.isArray(batch.logs)
+                              ? batch.logs
+                              : [];
+
+                            // Apple 風格狀態指示點顏色
+                            const statusDotClass = isDisposed
+                              ? "bg-rose-500"
+                              : remNum <= 0
+                                ? "bg-slate-300"
+                                : isLowStock
+                                  ? "bg-amber-500"
+                                  : "bg-emerald-500";
+
+                            const progressBarClass = isDisposed
+                              ? "bg-rose-400"
+                              : isLowStock
+                                ? "bg-amber-500"
+                                : "bg-blue-500";
+
                             return (
                               <div
                                 key={batch.id}
-                                className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden hover:border-slate-300 transition-colors"
+                                className={`bg-white border rounded-2xl transition-all duration-200 overflow-hidden ${
+                                  isBatchExpanded
+                                    ? "border-slate-300 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.08)]"
+                                    : "border-slate-200/80 shadow-2xs hover:border-slate-300 hover:shadow-sm"
+                                }`}
                               >
-                                <div className="p-4 flex flex-col md:flex-row justify-between items-start md:items-center">
-                                  <div className="flex items-center gap-4 flex-1 min-w-0 flex-wrap">
-                                    <span className="font-mono text-sm font-black text-slate-700 bg-slate-100 border border-slate-200 px-3 py-1 rounded shadow-sm">
-                                      {batch.batch_number}
+                                <div
+                                  className="px-5 py-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 cursor-pointer hover:bg-slate-50/50 transition-colors"
+                                  onClick={() => toggleBatchExpand(batch)}
+                                >
+                                  {/* 左側：狀態點 + 批號 + 副標題日期 + 精簡狀態標籤 */}
+                                  <div className="flex items-center gap-3.5 flex-1 min-w-0">
+                                    <span
+                                      className={`w-6 h-6 flex items-center justify-center text-slate-400 text-[11px] rounded-full transition-transform duration-200 shrink-0 ${
+                                        isBatchExpanded
+                                          ? "rotate-90 bg-slate-100 text-slate-700"
+                                          : "hover:bg-slate-100"
+                                      }`}
+                                    >
+                                      ▶
                                     </span>
-                                    <div className="flex items-center gap-3 text-xs text-slate-500 font-bold ml-2">
-                                      <span>入庫: {batch.received_date}</span>
-                                      <span>|</span>
-                                      <span>效期: {batch.expiration_date}</span>
+
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-2.5 flex-wrap">
+                                        <span
+                                          className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`}
+                                        />
+                                        <span className="font-mono text-[15px] font-bold text-slate-900 tracking-tight">
+                                          {batch.batch_number}
+                                        </span>
+
+                                        {isDisposed && (
+                                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/80">
+                                            {batch.disposal_type_display ||
+                                              batch.disposal_type}
+                                          </span>
+                                        )}
+
+                                        {isNotFullyReceived && (
+                                          <span className="inline-flex items-center gap-1 bg-amber-50/90 text-amber-800 border border-amber-200/90 px-2.5 py-0.5 rounded-full text-[11px] font-semibold">
+                                            <AlertCircle
+                                              size={12}
+                                              className="text-amber-600 shrink-0"
+                                            />
+                                            <span>
+                                              請購單 {prId ? `#${prId} ` : ""}
+                                              未收齊
+                                            </span>
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <div className="flex items-center gap-3 text-xs text-slate-400 font-medium mt-1 pl-4">
+                                        <span>入庫 {batch.received_date}</span>
+                                        <span className="text-slate-300">
+                                          •
+                                        </span>
+                                        <span>
+                                          效期 {batch.expiration_date}
+                                        </span>
+                                        {batchLogs.length > 0 && (
+                                          <>
+                                            <span className="text-slate-300">
+                                              •
+                                            </span>
+                                            <span className="text-slate-500">
+                                              {batchLogs.length} 筆紀錄
+                                            </span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {/* 右側：iCloud 風格庫存進度條 + 單一處置選單 */}
+                                  <div
+                                    className="w-full md:w-auto flex items-center justify-between md:justify-end gap-5 flex-shrink-0 pl-9 md:pl-0"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <div className="flex flex-col items-end min-w-[140px]">
+                                      <div className="flex items-baseline gap-1">
+                                        <span
+                                          className={`font-mono text-lg font-extrabold tracking-tight ${
+                                            isLowStock
+                                              ? "text-amber-600"
+                                              : "text-slate-900"
+                                          }`}
+                                        >
+                                          {formatDisplayNum(
+                                            batch.remaining_qty,
+                                          )}
+                                        </span>
+                                        <span className="font-mono text-xs text-slate-400 font-semibold">
+                                          /{" "}
+                                          {formatDisplayNum(batch.original_qty)}{" "}
+                                          {group.unit}
+                                        </span>
+                                      </div>
+                                      <div className="w-32 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
+                                        <div
+                                          className={`h-full rounded-full transition-all duration-500 ${progressBarClass}`}
+                                          style={{ width: `${remainingPct}%` }}
+                                        />
+                                      </div>
                                     </div>
 
-                                    {/* 🌟 提醒標籤：該請購單還沒收貨完畢 */}
-                                    {isNotFullyReceived && (
-                                      <div className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-800 border border-amber-300 px-3 py-1 rounded-lg text-xs font-bold shadow-2xs">
-                                        <AlertCircle
-                                          size={14}
-                                          className="text-amber-600 shrink-0"
-                                        />
-                                        <span>
-                                          請購單 {prId ? `#${prId} ` : ""}
-                                          尚未收貨完畢
-                                        </span>
+                                    <BatchActionMenu
+                                      disabled={isActionDisabled}
+                                      isLocked={hasBlockingOrders}
+                                      isDisposed={
+                                        isDisposed || batch.is_active === false
+                                      }
+                                      onSelectAction={(actionType) =>
+                                        handleDisposeBatch(batch, actionType)
+                                      }
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* 展開區：Apple 風格 Inspector 雙區塊（單據佔用 + 時間軸操作紀錄） */}
+                                {isBatchExpanded && (
+                                  <div className="px-6 py-4 bg-slate-50/70 border-t border-slate-100 space-y-4">
+                                    {/* 區塊 A：關聯佔用單據 */}
+                                    <div>
+                                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                                        關聯單據佔用狀態
+                                      </div>
+
+                                      {isLoadingThisUsage ? (
+                                        <div className="inline-flex items-center gap-2 text-xs text-slate-400 font-medium py-1">
+                                          <Loader2
+                                            size={13}
+                                            className="animate-spin text-blue-500"
+                                          />
+                                          <span>正在檢查進行中的單據...</span>
+                                        </div>
+                                      ) : hasBlockingOrders ? (
+                                        <div className="bg-white border border-slate-200/80 rounded-xl p-3 space-y-2.5">
+                                          {usageInfo.affected_mrps.length >
+                                            0 && (
+                                            <div className="flex items-start gap-2.5">
+                                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 w-24 shrink-0 pt-0.5">
+                                                <FileText size={13} />
+                                                <span>客戶訂購單</span>
+                                              </span>
+                                              <div className="flex flex-wrap gap-1.5">
+                                                {usageInfo.affected_mrps.map(
+                                                  (mrpEntry) => {
+                                                    const [mrpPk, mrpCode] =
+                                                      Array.isArray(mrpEntry)
+                                                        ? mrpEntry
+                                                        : [mrpEntry, mrpEntry];
+                                                    const displayCode =
+                                                      mrpCode || mrpPk;
+                                                    return (
+                                                      <a
+                                                        key={`exp-mrp-${mrpPk}-${displayCode}`}
+                                                        href={`/requirement?tab=view&order=${encodeURIComponent(displayCode)}#mrp-${encodeURIComponent(displayCode)}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        onClick={(e) =>
+                                                          e.stopPropagation()
+                                                        }
+                                                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-indigo-50/80 text-indigo-700 border border-indigo-200/70 hover:bg-indigo-100 font-mono text-xs font-semibold transition-colors"
+                                                      >
+                                                        <span>
+                                                          {displayCode}
+                                                        </span>
+                                                        <ExternalLink
+                                                          size={11}
+                                                        />
+                                                      </a>
+                                                    );
+                                                  },
+                                                )}
+                                              </div>
+                                            </div>
+                                          )}
+
+                                          {usageInfo.affected_production_orders
+                                            .length > 0 && (
+                                            <div className="flex items-start gap-2.5">
+                                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-purple-700 w-24 shrink-0 pt-0.5">
+                                                <Factory size={13} />
+                                                <span>生產單</span>
+                                              </span>
+                                              <div className="flex flex-wrap gap-1.5">
+                                                {usageInfo.affected_production_orders.map(
+                                                  (poEntry) => {
+                                                    const [poPk, poNumber] =
+                                                      Array.isArray(poEntry)
+                                                        ? poEntry
+                                                        : [poEntry, poEntry];
+                                                    return (
+                                                      <a
+                                                        key={`exp-po-${poPk}`}
+                                                        href={`/production/${encodeURIComponent(poPk)}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        onClick={(e) =>
+                                                          e.stopPropagation()
+                                                        }
+                                                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-purple-50/80 text-purple-700 border border-purple-200/70 hover:bg-purple-100 font-mono text-xs font-semibold transition-colors"
+                                                      >
+                                                        <span>
+                                                          {poNumber ||
+                                                            `#${poPk}`}
+                                                        </span>
+                                                        <ExternalLink
+                                                          size={11}
+                                                        />
+                                                      </a>
+                                                    );
+                                                  },
+                                                )}
+                                              </div>
+                                            </div>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50/70 border border-emerald-200/70 px-3 py-1.5 rounded-xl">
+                                          <CheckCircle2 size={14} />
+                                          <span>
+                                            目前無進行中的客戶訂購單或生產單佔用，可執行處置
+                                          </span>
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* 區塊 B：時間軸操作紀錄 */}
+                                    {batchLogs.length > 0 && (
+                                      <div className="pt-3 border-t border-slate-200/70">
+                                        <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
+                                          <History size={12} />
+                                          <span>操作歷程</span>
+                                        </div>
+                                        <div className="relative pl-4 space-y-2.5 before:content-[''] before:absolute before:left-[5px] before:top-1.5 before:bottom-1.5 before:w-[1.5px] before:bg-slate-200">
+                                          {batchLogs.map((lg) => (
+                                            <div
+                                              key={lg.id}
+                                              className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs bg-white border border-slate-200/70 rounded-xl px-3.5 py-2"
+                                            >
+                                              <span className="absolute -left-[15px] top-3 w-2 h-2 rounded-full bg-slate-400 ring-4 ring-slate-50" />
+                                              <div className="flex items-center gap-2 text-slate-700 font-medium">
+                                                {lg.user_name && (
+                                                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-bold text-slate-700 shrink-0">
+                                                    {lg.user_name}
+                                                  </span>
+                                                )}
+                                                <span>{lg.action_detail}</span>
+                                              </div>
+                                              <span className="font-mono text-[11px] text-slate-400 shrink-0">
+                                                {formatLogTime(lg.created_at)}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
                                       </div>
                                     )}
                                   </div>
-
-                                  <div className="mt-4 md:mt-0 flex items-center justify-end gap-6 flex-shrink-0">
-                                    <div
-                                      className={`px-3 py-1 rounded border shadow-sm flex items-baseline gap-1.5 ${isLowStock ? "bg-red-50 border-red-200 text-red-700" : "bg-slate-50 border-slate-200 text-slate-700"}`}
-                                    >
-                                      <span className="text-[10px] uppercase font-bold tracking-wider">
-                                        剩餘
-                                      </span>
-                                      <span className="font-mono font-black text-base">
-                                        {formatDisplayNum(batch.remaining_qty)}
-                                      </span>
-                                    </div>
-                                  </div>
-                                </div>
+                                )}
                               </div>
                             );
                           })

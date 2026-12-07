@@ -73,18 +73,51 @@ const formatReturnItemsDisplay = (items) => {
     .join("、");
 };
 
+const extractYearMonth = (dateLike) => {
+  if (!dateLike) return "";
+  const m = String(dateLike)
+    .trim()
+    .match(/^(\d{4}-\d{2})/);
+  return m ? m[1] : "";
+};
+
+const getRecordGroupMonth = (record) => {
+  if (!record) return "UNKNOWN";
+  if (record.return_type) {
+    return (
+      extractYearMonth(record.return_date) ||
+      extractYearMonth(record.created_at) ||
+      extractYearMonth(record.note_date) ||
+      "UNKNOWN"
+    );
+  }
+  return (
+    extractYearMonth(record.created_at) ||
+    extractYearMonth(record.note_date) ||
+    "UNKNOWN"
+  );
+};
+
+const isDateInRange = (dateStr, startStr, endStr) => {
+  if (!dateStr) return false;
+  const normalized = String(dateStr).slice(0, 10);
+  if (startStr && normalized < startStr) return false;
+  if (endStr && normalized > endStr) return false;
+  return true;
+};
+
 const STATUS_BADGE_MAP = {
   UNPAID: {
     label: "未付款",
-    className: "bg-rose-50 text-rose-600 border-rose-200",
+    className: "bg-rose-50/90 text-rose-700 border-rose-200/80",
   },
   PARTIAL: {
     label: "仍欠款",
-    className: "bg-amber-50 text-amber-700 border-amber-200",
+    className: "bg-amber-50/90 text-amber-800 border-amber-200/80",
   },
   PAID: {
     label: "已付款",
-    className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    className: "bg-emerald-50/90 text-emerald-700 border-emerald-200/80",
   },
 };
 
@@ -148,29 +181,29 @@ const CustomSelect = ({
             return next;
           });
         }}
-        className={`w-full flex justify-between items-center px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold transition-all shadow-sm ${
+        className={`w-full flex justify-between items-center px-4 py-2.5 bg-white border border-slate-200/90 rounded-xl text-sm font-semibold transition-all shadow-2xs ${
           disabled
-            ? "bg-slate-100 text-slate-400 cursor-not-allowed"
-            : "cursor-pointer hover:border-blue-400 text-slate-800"
+            ? "bg-slate-100/80 text-slate-400 cursor-not-allowed"
+            : "cursor-pointer hover:border-slate-300 text-slate-900"
         } ${isOpen ? "ring-4 ring-blue-500/10 border-blue-500" : ""}`}
       >
         <span
-          className={`truncate ${selectedOption ? "text-slate-800" : "text-slate-400"}`}
+          className={`truncate ${selectedOption ? "text-slate-900" : "text-slate-400"}`}
         >
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <ChevronDown
           size={16}
-          className={`text-slate-400 transition-transform flex-shrink-0 ml-2 ${isOpen ? "rotate-180 text-blue-500" : ""}`}
+          className={`text-slate-400 transition-transform flex-shrink-0 ml-2 ${isOpen ? "rotate-180 text-blue-600" : ""}`}
         />
       </div>
       {isOpen && !disabled && (
         <div
-          className={`absolute z-[100] top-[calc(100%+6px)] left-0 min-w-full w-80 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 ${menuClassName}`}
+          className={`absolute z-[100] top-[calc(100%+6px)] left-0 min-w-full w-80 bg-white/95 backdrop-blur-xl border border-slate-200/90 rounded-2xl shadow-[0_12px_32px_rgba(15,23,42,0.12)] overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 ${menuClassName}`}
         >
           {searchable && (
             <div
-              className="p-2 border-b border-slate-100 bg-slate-50/80"
+              className="p-2.5 border-b border-slate-100 bg-slate-50/70"
               onClick={(e) => e.stopPropagation()}
             >
               <input
@@ -179,11 +212,11 @@ const CustomSelect = ({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10"
+                className="w-full px-3.5 py-2 bg-white border border-slate-200/90 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
               />
             </div>
           )}
-          <div className="max-h-60 overflow-y-auto custom-scrollbar">
+          <div className="max-h-60 overflow-y-auto p-1.5 custom-scrollbar">
             {filteredOptions.length > 0 ? (
               filteredOptions.map((opt) => (
                 <div
@@ -193,9 +226,9 @@ const CustomSelect = ({
                     setIsOpen(false);
                     setSearchTerm("");
                   }}
-                  className={`px-4 py-2.5 text-sm font-bold cursor-pointer transition-colors ${
+                  className={`px-3.5 py-2.5 text-sm font-semibold rounded-xl cursor-pointer transition-colors ${
                     String(value) === String(opt.value)
-                      ? "bg-blue-50 text-blue-700"
+                      ? "bg-blue-50/90 text-blue-700 font-bold"
                       : "text-slate-700 hover:bg-slate-50"
                   }`}
                 >
@@ -203,13 +236,185 @@ const CustomSelect = ({
                 </div>
               ))
             ) : (
-              <div className="px-4 py-3 text-xs font-bold text-slate-400 text-center">
+              <div className="px-4 py-4 text-xs font-semibold text-slate-400 text-center">
                 查無符合的對象
               </div>
             )}
           </div>
         </div>
       )}
+    </div>
+  );
+};
+
+const DeliveryNoteAnomalyVerticalCard = ({ dn }) => {
+  const netGrandTotal = parseFloat(dn.grand_total || 0);
+  const retAmt = parseFloat(dn.return_amount || 0);
+  const paidAmt = parseFloat(dn.paid_amount || 0);
+  const unpaidAmt = parseFloat(dn.unpaid_amount || 0);
+
+  const shipQty = parseFloat(dn.quantity || 0);
+  const returnQty = parseFloat(dn.return_qty || 0);
+  const netShipQty = Math.max(shipQty - returnQty, 0);
+  const unitLabel = dn.unit || "KG";
+
+  const hasExplicitOriginal =
+    dn.original_grand_total !== undefined && dn.original_grand_total !== null;
+  const isUnpaidFullVoid =
+    !hasExplicitOriginal &&
+    netGrandTotal === 0 &&
+    paidAmt === 0 &&
+    Boolean(dn.return_type);
+
+  const originalAmount = hasExplicitOriginal
+    ? parseFloat(dn.original_grand_total || 0)
+    : isUnpaidFullVoid
+      ? null
+      : netGrandTotal + retAmt;
+
+  const deductedAmount =
+    dn.deducted_amount !== undefined && dn.deducted_amount !== null
+      ? parseFloat(dn.deducted_amount || 0)
+      : isUnpaidFullVoid
+        ? null
+        : retAmt;
+
+  const isReturn = dn.return_type === "RETURN";
+  const typeLabel = isReturn ? "退貨異動" : "銷貨折讓";
+  const itemsText = formatReturnItemsDisplay(dn.return_items);
+
+  return (
+    <div className="bg-gradient-to-br from-rose-50/60 via-white to-amber-50/40 border border-rose-200/80 rounded-2xl p-4 shadow-2xs">
+      <div className="flex flex-col lg:flex-row justify-between items-start gap-5">
+        {/* 左側：異動資訊與品項明細 */}
+        <div className="space-y-2 flex-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                isReturn
+                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                  : "bg-amber-50 text-amber-800 border-amber-200"
+              }`}
+            >
+              {typeLabel}
+            </span>
+            {dn.return_date && (
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-white text-slate-600 border border-slate-200/80">
+                異動日 {dn.return_date}
+              </span>
+            )}
+          </div>
+
+          <div className="text-xs text-slate-700 space-y-1">
+            {itemsText !== "-" && (
+              <div>
+                <span className="text-slate-400 font-semibold mr-1.5">
+                  異動品項：
+                </span>
+                <span className="font-bold text-slate-900">{itemsText}</span>
+              </div>
+            )}
+            {dn.return_detail && (
+              <div>
+                <span className="text-slate-400 font-semibold mr-1.5">
+                  異常明細：
+                </span>
+                <span className="font-semibold text-rose-700">
+                  {dn.return_detail}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 右側：數量直式算式 + 金額直式算式並排 */}
+        <div className="w-full lg:w-auto grid grid-cols-1 sm:grid-cols-2 gap-3.5 shrink-0 items-stretch">
+          {/* 退回貨物數量直式算式 */}
+          <div className="w-full sm:w-[250px] bg-white/95 rounded-xl border border-amber-200/80 px-4 py-3 font-mono text-xs shadow-2xs flex flex-col justify-between">
+            <div className="space-y-1">
+              <div className="flex justify-between items-center py-1 text-slate-600">
+                <span className="font-sans font-semibold text-slate-500">
+                  原出貨數量
+                </span>
+                <span className="font-bold text-slate-900">
+                  {formatMoney(shipQty)} {unitLabel}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-center py-1 text-rose-600">
+                <span className="font-sans font-semibold">退回數量</span>
+                <span className="font-bold">
+                  −{formatMoney(returnQty)} {unitLabel}
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <div className="border-t border-slate-200 my-1" />
+              <div className="flex justify-between items-center pt-1">
+                <span className="font-sans font-extrabold text-slate-800">
+                  淨出貨數量
+                </span>
+                <span className="font-extrabold text-sm text-amber-800">
+                  {formatMoney(netShipQty)} {unitLabel}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* 金額直式算式 */}
+          <div className="w-full sm:w-[270px] bg-white/95 rounded-xl border border-slate-200/90 px-4 py-3 font-mono text-xs shadow-2xs flex flex-col justify-between">
+            <div className="space-y-1">
+              <div className="flex justify-between items-center py-1 text-slate-600">
+                <span className="font-sans font-semibold text-slate-500">
+                  銷售金額
+                </span>
+                <span className="font-bold text-slate-900">
+                  {originalAmount !== null
+                    ? `$${formatMoney(originalAmount)}`
+                    : "未付款全額作廢"}
+                </span>
+              </div>
+              <div className="flex justify-between items-center py-1 text-emerald-600">
+                <span className="font-sans font-semibold">實收沖銷金額</span>
+                <span className="font-bold">−${formatMoney(paidAmt)}</span>
+              </div>
+
+              <div className="border-t border-slate-200 my-1" />
+
+              <div className="flex justify-between items-center py-1 text-slate-900">
+                <span className="font-sans font-bold">淨收款</span>
+                <span className="font-extrabold text-sm">
+                  ${formatMoney(netGrandTotal)}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-center py-1 text-rose-600">
+                <span className="font-sans font-semibold">
+                  {isReturn ? "退貨金額" : "折讓金額"}
+                </span>
+                <span className="font-bold">
+                  {deductedAmount !== null
+                    ? `−$${formatMoney(deductedAmount)}`
+                    : "全額歸零"}
+                </span>
+              </div>
+            </div>
+            <div className="flex justify-between items-center border-t border-double border-slate-200 my-1 pt-1">
+              <span className="font-sans font-extrabold text-slate-800">
+                尚欠餘額
+              </span>
+              <span
+                className={`font-extrabold text-sm ${
+                  unpaidAmt > 0 ? "text-rose-600" : "text-slate-900"
+                }`}
+              >
+                ${formatMoney(unpaidAmt)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
@@ -234,7 +439,94 @@ const SingleCustomerStatementPrintTemplate = ({
 
   const notes = customerRow.delivery_notes || [];
 
-  // 統計各項金額 (正常銷貨淨額、折讓金額、退貨金額)
+  const groupedMovements = useMemo(() => {
+    const groupsMap = {};
+
+    const pushMovement = (mov, fallbackGroupKey) => {
+      const effDate = mov.return_date || mov.created_at || mov.note_date;
+      if (!isDateInRange(effDate, startDate, endDate)) return;
+      const bucketKey =
+        mov.group_month ||
+        getRecordGroupMonth(mov) ||
+        fallbackGroupKey ||
+        "UNKNOWN";
+      if (!groupsMap[bucketKey]) groupsMap[bucketKey] = [];
+      groupsMap[bucketKey].push({ ...mov, group_month: bucketKey });
+    };
+
+    if (
+      Array.isArray(customerRow.movement_groups) &&
+      customerRow.movement_groups.length > 0
+    ) {
+      customerRow.movement_groups.forEach((grp) => {
+        const gKey = grp.group_key || "UNKNOWN";
+        (grp.items || []).forEach((mov) => pushMovement(mov, gKey));
+      });
+    } else {
+      notes.forEach((dn) => {
+        if (!dn.return_type) return;
+        pushMovement(dn, getRecordGroupMonth(dn));
+      });
+    }
+
+    return Object.entries(groupsMap)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([groupKey, items]) => {
+        const sortedItems = [...items].sort((a, b) => {
+          const noteCmp = String(a.note_number || "").localeCompare(
+            String(b.note_number || ""),
+            undefined,
+            { numeric: true },
+          );
+          if (noteCmp !== 0) return noteCmp;
+          return Number(a.id || 0) - Number(b.id || 0);
+        });
+        return { groupKey, items: sortedItems };
+      });
+  }, [customerRow, notes, startDate, endDate]);
+
+  const activeMovementRows = useMemo(
+    () => groupedMovements.flatMap((g) => g.items),
+    [groupedMovements],
+  );
+
+  const getInitialRowAmount = (dn) => {
+    if (
+      dn.original_grand_total !== undefined &&
+      dn.original_grand_total !== null &&
+      parseFloat(dn.original_grand_total) > 0
+    ) {
+      return parseFloat(dn.original_grand_total);
+    }
+    if (
+      dn.original_total_amount !== undefined &&
+      dn.original_total_amount !== null &&
+      parseFloat(dn.original_total_amount) > 0
+    ) {
+      return (
+        parseFloat(dn.original_total_amount) +
+        parseFloat(dn.original_tax_amount || 0)
+      );
+    }
+    const currentGrand = parseFloat(dn.grand_total || 0);
+    if (currentGrand > 0) return currentGrand;
+
+    const unitPrice = parseFloat(dn.sales_price || 0);
+    const qty = parseFloat(dn.quantity || 0);
+    const specStr = String(dn.spec || "");
+    const matchPerBox = specStr.match(
+      /(\d+(?:\.\d+)?)\s*KG\s*\*\s*(\d+(?:\.\d+)?)/i,
+    );
+    if (unitPrice > 0 && qty > 0 && matchPerBox) {
+      const perBoxKg = parseFloat(matchPerBox[1]) * parseFloat(matchPerBox[2]);
+      if (perBoxKg > 0 && String(dn.unit || "").toUpperCase() === "KG") {
+        const boxes = Math.round((qty / perBoxKg) * 10000) / 10000;
+        return Math.round(boxes * unitPrice);
+      }
+    }
+    return currentGrand;
+  };
+
   let totalSalesNet = 0;
   let totalAllowance = 0;
   let totalReturnAmount = 0;
@@ -243,16 +535,15 @@ const SingleCustomerStatementPrintTemplate = ({
 
   notes.forEach((dn) => {
     const baseTotal = dn.grand_total || 0;
-    const retAmt = parseFloat(dn.return_amount || 0);
+    totalSalesNet += baseTotal;
+  });
 
-    if (dn.return_type === "ALLOWANCE") {
+  activeMovementRows.forEach((mov) => {
+    const retAmt = parseFloat(mov.return_amount || 0);
+    if (mov.return_type === "ALLOWANCE") {
       totalAllowance += retAmt;
-      totalSalesNet += baseTotal; // grand_total 已經是 net_grand_total
-    } else if (dn.return_type === "RETURN") {
+    } else if (mov.return_type === "RETURN") {
       totalReturnAmount += retAmt;
-      totalSalesNet += baseTotal;
-    } else {
-      totalSalesNet += baseTotal;
     }
   });
 
@@ -324,70 +615,74 @@ const SingleCustomerStatementPrintTemplate = ({
         </thead>
         <tbody>
           {notes.map((dn, idx) => {
-            const hasMovement = Boolean(dn.return_type);
-            const netItemTotal = dn.grand_total || 0;
+            const initialItemTotal = getInitialRowAmount(dn);
             return (
-              <React.Fragment key={idx}>
-                <tr className="border-b border-black h-7">
-                  <td className="border border-black text-center font-mono">
-                    {dn.note_date}
-                  </td>
-                  <td className="border border-black text-center font-mono">
-                    {dn.note_number}
-                  </td>
-                  <td className="border border-black text-left px-2 font-bold">
-                    {dn.product_name}
-                  </td>
-                  <td className="border border-black text-center">
-                    {dn.spec || "-"}
-                  </td>
-                  <td className="border border-black text-right font-mono px-2">
-                    {formatMoney(dn.sales_price || 0)}
-                  </td>
-                  <td className="border border-black text-right font-mono px-2">
-                    {formatMoney(dn.quantity)}
-                  </td>
-                  <td className="border border-black text-right font-mono px-2">
-                    {formatMoney(netItemTotal)}
-                  </td>
-                  <td className="border border-black text-right font-mono px-2 font-bold">
-                    {formatMoney(netItemTotal)}
-                  </td>
-                </tr>
-
-                {/* 🌟 若有退貨或折讓，獨立產生一行說明列 */}
-                {hasMovement && (
-                  <tr className="border-b border-black h-7 bg-slate-50">
-                    <td className="border border-black text-center font-mono text-red-600">
-                      {dn.return_date || dn.note_date}
-                    </td>
-                    <td className="border border-black text-center font-mono text-red-600">
-                      {dn.note_number}-
-                      {dn.return_type === "RETURN" ? "退貨" : "折讓"}
-                    </td>
-                    <td
-                      className="border border-black text-left px-2 text-red-600 font-bold"
-                      colSpan="5"
-                    >
-                      ↳{" "}
-                      {dn.return_type === "RETURN"
-                        ? "【退貨異動】"
-                        : "【銷貨折讓】"}
-                      {dn.return_items && dn.return_items.length > 0
-                        ? ` 品項: ${formatReturnItemsDisplay(dn.return_items)}`
-                        : ""}
-                      {dn.return_detail ? `｜細節: ${dn.return_detail}` : ""}
-                    </td>
-                    <td className="border border-black text-right font-mono px-2 font-bold text-red-600">
-                      {parseFloat(dn.return_amount || 0) > 0
-                        ? `-$${formatMoney(dn.return_amount)}`
-                        : "-"}
-                    </td>
-                  </tr>
-                )}
-              </React.Fragment>
+              <tr key={idx} className="border-b border-black h-7">
+                <td className="border border-black text-center font-mono">
+                  {dn.note_date}
+                </td>
+                <td className="border border-black text-center font-mono">
+                  {dn.note_number}
+                </td>
+                <td className="border border-black text-left px-2 font-bold">
+                  {dn.product_name}
+                </td>
+                <td className="border border-black text-center">
+                  {dn.spec || "-"}
+                </td>
+                <td className="border border-black text-right font-mono px-2">
+                  {formatMoney(dn.sales_price || 0)}
+                </td>
+                <td className="border border-black text-right font-mono px-2">
+                  {formatMoney(dn.quantity)}
+                </td>
+                <td className="border border-black text-right font-mono px-2">
+                  {formatMoney(initialItemTotal)}
+                </td>
+                <td className="border border-black text-right font-mono px-2 font-bold">
+                  {formatMoney(initialItemTotal)}
+                </td>
+              </tr>
             );
           })}
+
+          {groupedMovements.map((grp) =>
+            grp.items.map((mov, mIdx) => {
+              const displayDate = mov.return_date || mov.note_date || "";
+              const tagLabel =
+                mov.return_type === "RETURN" ? "【退貨異動】" : "【銷貨折讓】";
+              return (
+                <tr
+                  key={`mov-${grp.groupKey}-${mov.note_number || ""}-${mov.id || mIdx}`}
+                  className="border-b border-black h-7 bg-red-50/40 text-red-600"
+                >
+                  <td className="border border-black text-center font-mono text-red-600">
+                    {displayDate}
+                  </td>
+                  <td className="border border-black text-center font-mono text-red-600">
+                    {mov.note_number}
+                  </td>
+                  <td
+                    className="border border-black text-left px-2 text-red-600 font-bold"
+                    colSpan="5"
+                  >
+                    {tagLabel} [{grp.groupKey}]
+                    {mov.return_items && mov.return_items.length > 0
+                      ? ` 品項: ${formatReturnItemsDisplay(mov.return_items)}`
+                      : mov.product_name
+                        ? ` 品項: ${mov.product_name}`
+                        : ""}
+                    {mov.return_detail ? `｜細節: ${mov.return_detail}` : ""}
+                  </td>
+                  <td className="border border-black text-right font-mono px-2 font-bold text-red-600">
+                    {parseFloat(mov.return_amount || 0) > 0
+                      ? `-$${formatMoney(mov.return_amount)}`
+                      : "-"}
+                  </td>
+                </tr>
+              );
+            }),
+          )}
         </tbody>
       </table>
 
@@ -445,7 +740,7 @@ const SingleCustomerStatementPrintTemplate = ({
 };
 
 // ==========================================
-// 🌟 正式列印：應收帳款統計表全表
+// 🌟 正式列印：應收帳款統計表全表（單一合併表單，異動一律以 return_date 區分）
 // ==========================================
 const AllCustomersSummaryPrintTemplate = ({
   arData,
@@ -460,6 +755,93 @@ const AllCustomersSummaryPrintTemplate = ({
       day: "2-digit",
     })
     .replace(/\//g, "/");
+
+  const rowsMap = {};
+  (arData || []).forEach((row) => {
+    const code = row.customer_code;
+    if (!rowsMap[code]) {
+      rowsMap[code] = {
+        customer_code: code,
+        customer_name: row.customer_name,
+        customer_should_impose_tax: row.customer_should_impose_tax ?? true,
+        total_sales_amount: 0,
+        total_tax_amount: 0,
+        grand_total: 0,
+        allowance_amount: 0,
+        total_paid_amount: 0,
+        total_unpaid_amount: 0,
+      };
+    }
+
+    const target = rowsMap[code];
+    const notes = row.delivery_notes || [];
+
+    if (notes.length > 0) {
+      notes.forEach((dn) => {
+        const noteDate = dn.note_date || "";
+        const inNoteRange =
+          !noteDate || isDateInRange(noteDate, startDate, endDate);
+        const hasMovementInPeriod = Boolean(
+          dn.return_type &&
+          dn.return_date &&
+          isDateInRange(dn.return_date, startDate, endDate),
+        );
+
+        const origSales = parseFloat(
+          dn.original_total_amount ?? dn.grand_total ?? 0,
+        );
+        const origTax = parseFloat(dn.original_tax_amount ?? 0);
+        const origGrand = parseFloat(
+          dn.original_grand_total ?? dn.grand_total ?? 0,
+        );
+        const paidRaw = parseFloat(dn.paid_amount || 0);
+
+        if (inNoteRange) {
+          if (hasMovementInPeriod) {
+            target.grand_total += parseFloat(dn.grand_total || 0);
+            target.total_paid_amount += paidRaw;
+            target.total_unpaid_amount += parseFloat(dn.unpaid_amount || 0);
+          } else {
+            target.total_sales_amount += origSales;
+            target.total_tax_amount += origTax;
+            target.grand_total += origGrand;
+            target.total_paid_amount += paidRaw;
+            target.total_unpaid_amount += Math.max(origGrand - paidRaw, 0);
+          }
+        }
+
+        if (
+          dn.return_type === "ALLOWANCE" &&
+          dn.return_date &&
+          isDateInRange(dn.return_date, startDate, endDate)
+        ) {
+          target.allowance_amount += parseFloat(dn.return_amount || 0);
+        }
+      });
+    } else {
+      target.total_sales_amount += parseFloat(row.total_sales_amount || 0);
+      target.total_tax_amount += parseFloat(row.total_tax_amount || 0);
+      target.grand_total += parseFloat(row.grand_total || 0);
+      target.total_paid_amount += parseFloat(row.total_paid_amount || 0);
+      target.total_unpaid_amount += parseFloat(row.total_unpaid_amount || 0);
+
+      (row.movement_groups || []).forEach((grp) => {
+        (grp.items || []).forEach((mov) => {
+          if (
+            mov.return_type === "ALLOWANCE" &&
+            mov.return_date &&
+            isDateInRange(mov.return_date, startDate, endDate)
+          ) {
+            target.allowance_amount += parseFloat(mov.return_amount || 0);
+          }
+        });
+      });
+    }
+  });
+
+  const summaryRows = Object.values(rowsMap).sort((a, b) =>
+    String(a.customer_code || "").localeCompare(String(b.customer_code || "")),
+  );
 
   return (
     <div className="hidden print:block w-full bg-white text-black font-serif p-6 mx-auto">
@@ -519,20 +901,12 @@ const AllCustomersSummaryPrintTemplate = ({
           </tr>
         </thead>
         <tbody>
-          {arData.map((row, idx) => {
+          {summaryRows.map((row, idx) => {
             const totalLifetimeDebt = debtMap[row.customer_code] || 0;
             const prior = Math.max(
               0,
               totalLifetimeDebt - (row.total_unpaid_amount || 0),
             );
-
-            // 獨立加總折讓金額
-            let customerAllowanceTotal = 0;
-            (row.delivery_notes || []).forEach((dn) => {
-              if (dn.return_type === "ALLOWANCE") {
-                customerAllowanceTotal += parseFloat(dn.return_amount || 0);
-              }
-            });
 
             const shouldImposeTax = row.customer_should_impose_tax ?? true;
             const taxAmt = shouldImposeTax ? row.total_tax_amount || 0 : 0;
@@ -558,7 +932,7 @@ const AllCustomersSummaryPrintTemplate = ({
                   {formatMoney(grandTotalAmt)}
                 </td>
                 <td className="border border-black text-right font-mono px-2">
-                  {formatMoney(customerAllowanceTotal)}
+                  {formatMoney(row.allowance_amount)}
                 </td>
                 <td className="border border-black text-right font-mono px-2">
                   {formatMoney(row.total_paid_amount)}
@@ -598,16 +972,18 @@ export default function AccountingPage() {
   const [isPrintAllSummary, setIsPrintAllSummary] = useState(false);
   const [checkClearDates, setCheckClearDates] = useState({});
 
-  // 🌟 貨品異動專用 Modal State（品項選擇 + 退貨細節 + 異動日期）
   const initialGoodsMovementModal = {
     isOpen: false,
     deliveryNoteId: null,
     noteNumber: "",
     productionOrderNumber: "",
     spec: "",
+    unit: "KG",
     availableItems: [],
     selectedItemIds: [],
     returnType: "RETURN",
+    returnAmount: "",
+    returnQty: "",
     returnDetail: "",
     returnDate: new Date().toISOString().split("T")[0],
   };
@@ -615,10 +991,8 @@ export default function AccountingPage() {
     initialGoodsMovementModal,
   );
 
-  // 🌟 獨立「貨品異動管理」Tab 的資料列表
   const [allDeliveryNotes, setAllDeliveryNotes] = useState([]);
 
-  // 🌟 依據全局 startDate 與 endDate 過濾後的銷貨異動清單
   const filteredDeliveryNotes = useMemo(() => {
     const list = extractArrayData(allDeliveryNotes);
     return list.filter((dn) => {
@@ -927,7 +1301,6 @@ export default function AccountingPage() {
     arStatusFilter,
   ]);
 
-  // 🌟 開啟銷貨單貨品異動 Modal，整理該銷貨單可選品項
   const handleOpenGoodsMovementModal = (dn) => {
     const productProfile = dn.production_order_detail?.product_profile;
     const baseSpec = dn.spec || productProfile?.spec || "";
@@ -957,24 +1330,29 @@ export default function AccountingPage() {
             .map((a) => a.id)
         : availableItems.map((a) => a.id);
 
+    const existingRetAmt = parseFloat(dn.return_amount || 0);
+    const existingRetQty = parseFloat(dn.return_qty || 0);
+
     setGoodsMovementModal({
       isOpen: true,
       deliveryNoteId: dn.id,
       noteNumber: dn.note_number,
       productionOrderNumber: dn.production_order_detail?.order_number || "-",
       spec: baseSpec,
+      unit: dn.unit || productProfile?.unit || "KG",
       availableItems,
       selectedItemIds:
         preselectedIds.length > 0
           ? preselectedIds
           : availableItems.map((a) => a.id),
       returnType: dn.return_type || "RETURN",
+      returnAmount: existingRetAmt > 0 ? String(existingRetAmt) : "",
+      returnQty: existingRetQty > 0 ? String(existingRetQty) : "",
       returnDetail: dn.return_detail || "",
       returnDate: dn.return_date || new Date().toISOString().split("T")[0],
     });
   };
 
-  // 🌟 處理貨品異動送出（品項選擇 + 退貨細節 + 異動日期）
   const handleSaveGoodsMovement = async (e) => {
     e.preventDefault();
     const {
@@ -982,6 +1360,8 @@ export default function AccountingPage() {
       availableItems,
       selectedItemIds,
       returnType,
+      returnAmount,
+      returnQty,
       returnDetail,
       returnDate,
     } = goodsMovementModal;
@@ -995,6 +1375,23 @@ export default function AccountingPage() {
 
     if (!returnDetail.trim()) {
       showAlert("提示", "請填寫退貨細節（例如：3包污染、2袋破損）", "warning");
+      return;
+    }
+
+    const parsedAmount =
+      returnAmount !== "" && returnAmount !== null
+        ? parseFloat(returnAmount)
+        : 0;
+    const parsedQty =
+      returnQty !== "" && returnQty !== null ? parseFloat(returnQty) : 0;
+
+    if (Number.isNaN(parsedAmount) || parsedAmount < 0) {
+      showAlert("提示", "請輸入有效的金額（不可小於 0）", "warning");
+      return;
+    }
+
+    if (Number.isNaN(parsedQty) || parsedQty < 0) {
+      showAlert("提示", "請輸入有效的退回數量（不可小於 0）", "warning");
       return;
     }
 
@@ -1012,6 +1409,8 @@ export default function AccountingPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             return_type: returnType,
+            return_amount: parsedAmount,
+            return_qty: parsedQty,
             return_items: chosenItems,
             return_detail: returnDetail.trim(),
             return_date: returnDate || new Date().toISOString().split("T")[0],
@@ -1297,14 +1696,18 @@ export default function AccountingPage() {
     <button
       type="button"
       onClick={onClick}
-      className={`px-6 py-3 rounded-2xl text-sm font-bold flex items-center gap-2.5 transition-all ${
+      className={`px-5 md:px-6 py-2.5 rounded-full text-sm font-bold flex items-center gap-2 transition-all whitespace-nowrap ${
         isActive
-          ? "bg-white text-blue-600 border border-slate-200/80 shadow-sm"
-          : "text-slate-500 hover:text-slate-800 hover:bg-slate-200/50 border border-transparent"
+          ? "bg-white text-slate-900 border border-slate-200/70 shadow-2xs"
+          : "text-slate-600 hover:text-slate-900 border border-transparent"
       }`}
     >
-      <Icon size={18} strokeWidth={isActive ? 2.5 : 2} />
-      {label}
+      <Icon
+        size={17}
+        strokeWidth={isActive ? 2.5 : 2}
+        className={isActive ? "text-blue-600" : "text-slate-400"}
+      />
+      <span>{label}</span>
     </button>
   );
 
@@ -1312,10 +1715,10 @@ export default function AccountingPage() {
     <button
       type="button"
       onClick={onClick}
-      className={`px-5 py-2.5 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 ${
+      className={`px-4 md:px-5 py-2 rounded-full text-xs md:text-sm font-bold transition-all whitespace-nowrap shrink-0 ${
         isActive
-          ? "bg-slate-900 text-white shadow-md shadow-slate-900/10"
-          : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 hover:text-slate-900"
+          ? "bg-slate-900 text-white shadow-2xs"
+          : "bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-50 hover:text-slate-900"
       }`}
     >
       {label}
@@ -1323,23 +1726,23 @@ export default function AccountingPage() {
   );
 
   const DateFilter = () => (
-    <div className="flex items-center gap-2 bg-white border border-slate-300 rounded-xl p-1.5 shadow-sm h-[42px]">
-      <div className="flex items-center gap-2 pl-3">
-        <CalendarDays size={16} className="text-slate-400" />
+    <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200/90 rounded-full px-3 py-1 shadow-2xs min-h-[42px]">
+      <div className="flex items-center gap-1.5 pl-1">
+        <CalendarDays size={15} className="text-slate-400 shrink-0" />
         <input
           type="date"
           value={startDate}
           onChange={(e) => setStartDate(e.target.value)}
-          className="bg-transparent outline-none text-sm font-bold text-slate-700"
+          className="bg-transparent outline-none text-xs md:text-sm font-bold text-slate-700"
         />
       </div>
       <span className="text-slate-300 font-bold">-</span>
-      <div className="flex items-center gap-2 pr-2">
+      <div className="flex items-center gap-1.5">
         <input
           type="date"
           value={endDate}
           onChange={(e) => setEndDate(e.target.value)}
-          className="bg-transparent outline-none text-sm font-bold text-slate-700"
+          className="bg-transparent outline-none text-xs md:text-sm font-bold text-slate-700"
         />
       </div>
       <button
@@ -1348,7 +1751,7 @@ export default function AccountingPage() {
           if (activeTab === "REPORTS") fetchReports();
           else if (activeTab === "MISC") fetchMisc();
         }}
-        className="h-full px-4 bg-slate-100 text-slate-700 font-bold text-xs rounded-lg hover:bg-slate-200 transition-colors border border-slate-200"
+        className="px-3.5 py-1.5 bg-slate-100/90 text-slate-700 font-bold text-xs rounded-full hover:bg-slate-200/80 transition-colors"
       >
         查詢
       </button>
@@ -1357,10 +1760,10 @@ export default function AccountingPage() {
 
   const renderReports = () => {
     return (
-      <div className="space-y-6">
+      <div className="space-y-5">
         {/* 🌟 第一層：4個 SubTabs 獨立一組 */}
-        <div className="bg-white p-4 rounded-3xl border border-slate-200/80 shadow-sm flex items-center overflow-x-auto custom-scrollbar">
-          <div className="flex gap-2 p-1.5 bg-slate-100/80 rounded-2xl border border-slate-200/60 w-fit shrink-0">
+        <div className="bg-white/90 backdrop-blur-xl p-3.5 md:p-4 rounded-[24px] border border-slate-200/80 shadow-2xs flex items-center overflow-x-auto custom-scrollbar">
+          <div className="flex gap-2 p-1 bg-slate-100/80 rounded-full border border-slate-200/60 w-fit shrink-0">
             <SubTabButton
               label="應收貨款 (客戶銷貨單對帳)"
               isActive={reportSubTab === "AR"}
@@ -1385,11 +1788,11 @@ export default function AccountingPage() {
         </div>
 
         {/* 🌟 第二層：日期區間與對應篩選器 (垂直堆疊在 SubTabs 下方) */}
-        <div className="bg-white p-4 rounded-3xl border border-slate-200/80 shadow-sm flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="bg-white rounded-[24px] border border-slate-200/80 shadow-2xs p-4 md:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 w-full lg:w-auto">
             {reportSubTab === "AR" && (
               <>
-                <div className="w-72 shrink-0">
+                <div className="w-full sm:w-72 shrink-0">
                   <CustomSelect
                     searchable
                     searchPlaceholder="搜尋客戶名稱或代號"
@@ -1407,7 +1810,7 @@ export default function AccountingPage() {
                     placeholder="篩選客戶"
                   />
                 </div>
-                <div className="w-40 shrink-0">
+                <div className="w-full sm:w-44 shrink-0">
                   <CustomSelect
                     options={[
                       { label: "全部付款狀態", value: "" },
@@ -1424,7 +1827,7 @@ export default function AccountingPage() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 w-full lg:w-auto">
             <DateFilter />
             {reportSubTab === "AR" && (
               <button
@@ -1433,9 +1836,9 @@ export default function AccountingPage() {
                   setIsPrintAllSummary(true);
                   setTimeout(() => window.print(), 200);
                 }}
-                className="px-4 h-[42px] bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 whitespace-nowrap"
+                className="px-4 h-[42px] bg-slate-900 hover:bg-slate-800 text-white rounded-full text-xs font-bold shadow-2xs transition-all flex items-center gap-1.5 whitespace-nowrap active:scale-95"
               >
-                <Printer size={16} /> 應收帳款統計表
+                <Printer size={15} /> 應收帳款統計表
               </button>
             )}
           </div>
@@ -1443,462 +1846,487 @@ export default function AccountingPage() {
 
         {/* 🌟 根據 SubTab 渲染對應的畫面表格 */}
         {reportSubTab === "RETURNS" ? (
-          <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 overflow-hidden">
-            <div className="p-5 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
+          <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/60 flex flex-wrap justify-between items-center gap-2">
               <div>
-                <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">
+                <h3 className="text-sm font-extrabold text-slate-900 tracking-tight">
                   退貨與折讓紀錄
                 </h3>
-                <p className="text-xs text-slate-500 font-bold mt-0.5">
+                <p className="text-xs text-slate-500 font-medium mt-0.5">
                   顯示目前區間內所有銷貨單的貨品異動狀態
                 </p>
               </div>
-              <span className="px-3 py-1 bg-blue-50 text-blue-700 rounded-xl text-xs font-mono font-bold border border-blue-200">
+              <span className="px-3 py-1 bg-blue-50/90 text-blue-700 rounded-full text-xs font-mono font-bold border border-blue-200/70">
                 共 {filteredDeliveryNotes.length} 筆單據
               </span>
             </div>
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-100/70 border-b border-slate-200 text-[11px] uppercase tracking-widest text-slate-500 font-black">
-                  <th className="py-4 px-5">銷貨單號</th>
-                  <th className="py-4 px-5">客戶名稱</th>
-                  <th className="py-4 px-5">產品與規格</th>
-                  <th className="py-4 px-5 text-right">出貨數量</th>
-                  <th className="py-4 px-5 text-center">異動類型</th>
-                  <th className="py-4 px-5">異動品項</th>
-                  <th className="py-4 px-5">退貨細節</th>
-                  <th className="py-4 px-5 text-center">異動日期</th>
-                  <th className="py-4 px-5 text-center">操作</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {isLoading ? (
-                  <tr>
-                    <td
-                      colSpan="9"
-                      className="p-16 text-center text-slate-400 font-bold"
-                    >
-                      資料載入中...
-                    </td>
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left border-collapse min-w-[920px]">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+                    <th className="py-3.5 px-5">銷貨單號</th>
+                    <th className="py-3.5 px-5">客戶名稱</th>
+                    <th className="py-3.5 px-5">產品與規格</th>
+                    <th className="py-3.5 px-5 text-right">出貨數量</th>
+                    <th className="py-3.5 px-5 text-center">異動類型</th>
+                    <th className="py-3.5 px-5">異動品項</th>
+                    <th className="py-3.5 px-5">退貨細節</th>
+                    <th className="py-3.5 px-5 text-center">異動日期</th>
+                    <th className="py-3.5 px-5 text-center">操作</th>
                   </tr>
-                ) : filteredDeliveryNotes.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan="9"
-                      className="p-16 text-center text-slate-400 font-bold"
-                    >
-                      此時間區間無任何銷貨單異動紀錄
-                    </td>
-                  </tr>
-                ) : (
-                  filteredDeliveryNotes.map((dn) => {
-                    const custName = dn.customer_info?.name || "-";
-                    return (
-                      <tr
-                        key={dn.id}
-                        className="hover:bg-blue-50/30 transition-colors group"
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {isLoading ? (
+                    <tr>
+                      <td
+                        colSpan="9"
+                        className="p-16 text-center text-slate-400 font-bold"
                       >
-                        <td className="py-4 px-5 font-mono font-bold text-slate-900">
-                          {dn.note_number}
-                        </td>
-                        <td className="py-4 px-5 font-bold text-slate-800">
-                          {custName}
-                        </td>
-                        <td className="py-4 px-5 text-slate-600 font-medium">
-                          {dn.production_order_detail?.product_profile?.name ||
-                            "-"}
-                          {dn.spec && (
-                            <span className="text-xs text-slate-400 ml-1.5 font-normal">
-                              ({dn.spec})
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-4 px-5 text-right font-mono font-bold text-slate-700">
-                          {formatMoney(dn.quantity)}{" "}
-                          <span className="text-xs text-slate-400 font-normal">
-                            {dn.unit}
-                          </span>
-                        </td>
-                        <td className="py-4 px-5 text-center">
-                          {dn.return_type ? (
-                            <span
-                              className={`px-3 py-1 rounded-xl text-xs font-black border inline-block ${
-                                dn.return_type === "RETURN"
-                                  ? "bg-amber-50 text-amber-700 border-amber-200 shadow-sm"
-                                  : "bg-blue-50 text-blue-700 border-blue-200 shadow-sm"
-                              }`}
-                            >
-                              {dn.return_type === "RETURN" ? "退貨" : "折讓"}
-                            </span>
-                          ) : (
-                            <span className="px-2.5 py-1 bg-slate-100 text-slate-500 rounded-xl text-xs font-bold inline-block">
-                              無異動
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-4 px-5 font-bold text-slate-800">
-                          {formatReturnItemsDisplay(dn.return_items)}
-                        </td>
-                        <td
-                          className="py-4 px-5 text-slate-700 font-medium max-w-[220px] truncate"
-                          title={dn.return_detail || ""}
-                        >
-                          {dn.return_detail || "-"}
-                        </td>
-                        <td className="py-4 px-5 text-center font-mono text-xs font-bold text-slate-600">
-                          {dn.return_date || "-"}
-                        </td>
-                        <td className="py-4 px-5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenGoodsMovementModal(dn)}
-                            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm hover:shadow transition-all inline-flex items-center gap-1.5"
-                          >
-                            異動
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : reportSubTab === "AP" ? (
-          /* 🌟 應付貨款：僅顯示材料供應商應付總額 */
-          <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 overflow-hidden">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-widest text-slate-400 font-black">
-                  <th className="p-5 w-[40%]">廠商名稱</th>
-                  <th className="p-5 text-right">入庫明細筆數</th>
-                  <th className="p-5 text-right text-emerald-700">
-                    應付貨款總額
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {isLoading ? (
-                  <tr>
-                    <td
-                      colSpan="3"
-                      className="p-16 text-center text-slate-400 font-bold"
-                    >
-                      資料載入中...
-                    </td>
-                  </tr>
-                ) : apData.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan="3"
-                      className="p-16 text-center text-slate-400 font-bold"
-                    >
-                      此區間無應付紀錄
-                    </td>
-                  </tr>
-                ) : (
-                  apData.map((row) => (
-                    <tr
-                      key={row.provider_id}
-                      className="hover:bg-blue-50/30 transition-colors"
-                    >
-                      <td className="p-5 font-black text-slate-800">
-                        {row.provider_name}
-                      </td>
-                      <td className="p-5 text-right font-mono font-bold text-slate-500">
-                        {row.items?.length || 0} 筆
-                      </td>
-                      <td className="p-5 text-right font-mono font-black text-emerald-700 text-lg">
-                        ${formatMoney(row.grand_total)}
+                        資料載入中...
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : reportSubTab === "DEBT" ? (
-          /* 🌟 客戶累積欠款總覽：純金額加總的簡單 list（還原至前一版乾淨設計） */
-          <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 overflow-hidden">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-widest text-slate-400 font-black">
-                  <th className="p-5 w-[25%]">客戶編號</th>
-                  <th className="p-5 w-[35%]">客戶名稱</th>
-                  <th className="p-5 text-right">歷史總應收</th>
-                  <th className="p-5 text-right">歷史總已收</th>
-                  <th className="p-5 text-right text-rose-600">累積欠額</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {isLoading ? (
-                  <tr>
-                    <td
-                      colSpan="5"
-                      className="p-16 text-center text-slate-400 font-bold"
-                    >
-                      資料載入中...
-                    </td>
-                  </tr>
-                ) : debtData.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan="5"
-                      className="p-16 text-center text-slate-400 font-bold"
-                    >
-                      目前無客戶欠款
-                    </td>
-                  </tr>
-                ) : (
-                  debtData.map((row) => (
-                    <tr
-                      key={row.customer_id}
-                      className="hover:bg-rose-50/30 transition-colors"
-                    >
-                      <td className="p-5 font-mono font-bold text-slate-700">
-                        {row.customer_code}
-                      </td>
-                      <td className="p-5 font-black text-slate-800">
-                        {row.customer_name}
-                      </td>
-                      <td className="p-5 text-right font-mono font-bold text-slate-500">
-                        ${formatMoney(row.total_ar)}
-                      </td>
-                      <td className="p-5 text-right font-mono font-bold text-emerald-600">
-                        ${formatMoney(row.total_paid)}
-                      </td>
-                      <td className="p-5 text-right font-mono font-black text-rose-600 text-lg">
-                        <span className="flex items-center justify-end gap-2">
-                          {row.accumulated_debt > 0 && (
-                            <AlertCircle size={16} />
-                          )}
-                          ${formatMoney(row.accumulated_debt)}
-                        </span>
+                  ) : filteredDeliveryNotes.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan="9"
+                        className="p-16 text-center text-slate-400 font-bold"
+                      >
+                        此時間區間無任何銷貨單異動紀錄
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          /* 🌟 應收貨款 (AR) */
-          <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 overflow-hidden">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-widest text-slate-400 font-black">
-                  <th className="p-5 w-[25%]">客戶名稱</th>
-                  <th className="p-5 text-right">區間未稅總額</th>
-                  <th className="p-5 text-right">營業稅</th>
-                  <th className="p-5 text-right text-blue-600">區間含稅總額</th>
-                  <th className="p-5 text-right text-emerald-600">
-                    已收金額(含折讓與已退金額)
-                  </th>
-                  <th className="p-5 text-right text-rose-600">尚欠金額</th>
-                  <th className="p-5 text-center w-[140px]">操作</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {isLoading ? (
-                  <tr>
-                    <td
-                      colSpan="7"
-                      className="p-16 text-center text-slate-400 font-bold"
-                    >
-                      資料載入中...
-                    </td>
-                  </tr>
-                ) : arData.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan="7"
-                      className="p-16 text-center text-slate-400 font-bold"
-                    >
-                      此區間查無符合條件的銷貨單紀錄
-                    </td>
-                  </tr>
-                ) : (
-                  arData.map((row) => {
-                    const isExpanded = expandedArCustomers.has(
-                      row.customer_code,
-                    );
-                    const notes = row.delivery_notes || [];
-
-                    return (
-                      <React.Fragment key={row.customer_code}>
+                  ) : (
+                    filteredDeliveryNotes.map((dn) => {
+                      const custName = dn.customer_info?.name || "-";
+                      return (
                         <tr
-                          onClick={() => toggleArCustomerRow(row.customer_code)}
-                          className="hover:bg-blue-50/40 cursor-pointer transition-colors"
+                          key={dn.id}
+                          className="hover:bg-blue-50/30 transition-colors group"
                         >
-                          <td className="p-5 font-black text-slate-800">
-                            <div className="flex items-center gap-2.5">
-                              <ChevronDown
-                                size={16}
-                                className={`text-slate-400 transition-transform ${
-                                  isExpanded ? "rotate-180 text-blue-600" : ""
+                          <td className="py-4 px-5 font-mono font-bold text-slate-900">
+                            {dn.note_number}
+                          </td>
+                          <td className="py-4 px-5 font-bold text-slate-800">
+                            {custName}
+                          </td>
+                          <td className="py-4 px-5 text-slate-600 font-medium">
+                            {dn.production_order_detail?.product_profile
+                              ?.name || "-"}
+                            {dn.spec && (
+                              <span className="text-xs text-slate-400 ml-1.5 font-normal">
+                                ({dn.spec})
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-4 px-5 text-right font-mono font-bold text-slate-700">
+                            {formatMoney(dn.quantity)}{" "}
+                            <span className="text-xs text-slate-400 font-normal">
+                              {dn.unit}
+                            </span>
+                          </td>
+                          <td className="py-4 px-5 text-center">
+                            {dn.return_type ? (
+                              <span
+                                className={`px-3 py-1 rounded-full text-xs font-bold border inline-block ${
+                                  dn.return_type === "RETURN"
+                                    ? "bg-amber-50 text-amber-800 border-amber-200/80"
+                                    : "bg-blue-50 text-blue-700 border-blue-200/80"
                                 }`}
-                              />
-                              <div>
-                                <span>
-                                  [{row.customer_code}] <br />
-                                  {row.customer_name} <br />
-                                </span>
-                                <span className="ml-2 px-2 py-0.5 text-[11px] bg-slate-100 text-slate-600 rounded-md font-bold">
-                                  {notes.length} 筆銷貨單
-                                </span>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="p-5 text-right font-mono font-bold text-slate-500">
-                            ${formatMoney(row.total_sales_amount)}
-                          </td>
-                          <td className="p-5 text-right font-mono font-bold text-slate-500">
-                            {formatMoney(
-                              row.customer_should_impose_tax
-                                ? row.total_tax_amount
-                                : 0,
+                              >
+                                {dn.return_type === "RETURN" ? "退貨" : "折讓"}
+                              </span>
+                            ) : (
+                              <span className="px-3 py-1 bg-slate-100/90 text-slate-500 rounded-full text-xs font-semibold inline-block">
+                                無異動
+                              </span>
                             )}
                           </td>
-                          <td className="p-5 text-right font-mono font-black text-blue-700 text-base">
-                            {formatMoney(
-                              row.customer_should_impose_tax
-                                ? row.grand_total
-                                : row.total_sales_amount,
-                            )}
-                          </td>
-                          <td className="p-5 text-right font-mono font-bold text-emerald-600">
-                            ${formatMoney(row.total_paid_amount)}
-                          </td>
-                          <td className="p-5 text-right font-mono font-black text-rose-600 text-base">
-                            ${formatMoney(row.total_unpaid_amount)}
+                          <td className="py-4 px-5 font-bold text-slate-800">
+                            {formatReturnItemsDisplay(dn.return_items)}
                           </td>
                           <td
-                            className="p-5 text-center"
-                            onClick={(e) => e.stopPropagation()}
+                            className="py-4 px-5 text-slate-700 font-medium max-w-[220px] truncate"
+                            title={dn.return_detail || ""}
                           >
+                            {dn.return_detail || "-"}
+                          </td>
+                          <td className="py-4 px-5 text-center font-mono text-xs font-bold text-slate-600">
+                            {dn.return_date || "-"}
+                          </td>
+                          <td className="py-4 px-5 text-center">
                             <button
                               type="button"
-                              onClick={() => {
-                                setIsPrintAllSummary(false);
-                                setPrintCustomerData(row);
-                                setTimeout(() => window.print(), 200);
-                              }}
-                              className="px-4 h-[42px] bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
+                              onClick={() => handleOpenGoodsMovementModal(dn)}
+                              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold shadow-2xs transition-all inline-flex items-center gap-1.5 active:scale-95"
                             >
-                              <Printer size={13} /> 預覽單據
+                              異動
                             </button>
                           </td>
                         </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : reportSubTab === "AP" ? (
+          /* 🌟 應付貨款：僅顯示材料供應商應付總額 */
+          <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left border-collapse min-w-[600px]">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+                    <th className="py-4 px-6 w-[40%]">廠商名稱</th>
+                    <th className="py-4 px-6 text-right">入庫明細筆數</th>
+                    <th className="py-4 px-6 text-right text-emerald-700">
+                      應付貨款總額
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {isLoading ? (
+                    <tr>
+                      <td
+                        colSpan="3"
+                        className="p-16 text-center text-slate-400 font-bold"
+                      >
+                        資料載入中...
+                      </td>
+                    </tr>
+                  ) : apData.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan="3"
+                        className="p-16 text-center text-slate-400 font-bold"
+                      >
+                        此區間無應付紀錄
+                      </td>
+                    </tr>
+                  ) : (
+                    apData.map((row) => (
+                      <tr
+                        key={row.provider_id}
+                        className="hover:bg-blue-50/30 transition-colors"
+                      >
+                        <td className="py-4 px-6 font-bold text-slate-900">
+                          {row.provider_name}
+                        </td>
+                        <td className="py-4 px-6 text-right font-mono font-semibold text-slate-500">
+                          {row.items?.length || 0} 筆
+                        </td>
+                        <td className="py-4 px-6 text-right font-mono font-extrabold text-emerald-700 text-base md:text-lg">
+                          ${formatMoney(row.grand_total)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : reportSubTab === "DEBT" ? (
+          /* 🌟 客戶累積欠款總覽：純金額加總的簡單 list（還原至前一版乾淨設計） */
+          <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left border-collapse min-w-[720px]">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+                    <th className="py-4 px-6 w-[25%]">客戶編號</th>
+                    <th className="py-4 px-6 w-[35%]">客戶名稱</th>
+                    <th className="py-4 px-6 text-right">歷史總應收</th>
+                    <th className="py-4 px-6 text-right">歷史總已收</th>
+                    <th className="py-4 px-6 text-right text-rose-600">
+                      累積欠額
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {isLoading ? (
+                    <tr>
+                      <td
+                        colSpan="5"
+                        className="p-16 text-center text-slate-400 font-bold"
+                      >
+                        資料載入中...
+                      </td>
+                    </tr>
+                  ) : debtData.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan="5"
+                        className="p-16 text-center text-slate-400 font-bold"
+                      >
+                        目前無客戶欠款
+                      </td>
+                    </tr>
+                  ) : (
+                    debtData.map((row) => (
+                      <tr
+                        key={row.customer_id}
+                        className="hover:bg-rose-50/30 transition-colors"
+                      >
+                        <td className="py-4 px-6 font-mono font-bold text-slate-700">
+                          {row.customer_code}
+                        </td>
+                        <td className="py-4 px-6 font-bold text-slate-900">
+                          {row.customer_name}
+                        </td>
+                        <td className="py-4 px-6 text-right font-mono font-semibold text-slate-500">
+                          ${formatMoney(row.total_ar)}
+                        </td>
+                        <td className="py-4 px-6 text-right font-mono font-semibold text-emerald-600">
+                          ${formatMoney(row.total_paid)}
+                        </td>
+                        <td className="py-4 px-6 text-right font-mono font-extrabold text-rose-600 text-base md:text-lg">
+                          <span className="flex items-center justify-end gap-2">
+                            {row.accumulated_debt > 0 && (
+                              <AlertCircle size={16} />
+                            )}
+                            ${formatMoney(row.accumulated_debt)}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          /* 🌟 應收貨款 (AR) */
+          <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left border-collapse min-w-[880px]">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+                    <th className="py-4 px-5 w-[25%]">客戶名稱</th>
+                    <th className="py-4 px-5 text-right">區間未稅總額</th>
+                    <th className="py-4 px-5 text-right">營業稅</th>
+                    <th className="py-4 px-5 text-right text-blue-600">
+                      區間含稅總額
+                    </th>
+                    <th className="py-4 px-5 text-right text-emerald-600">
+                      已收金額(含折讓與已退金額)
+                    </th>
+                    <th className="py-4 px-5 text-right text-rose-600">
+                      尚欠金額
+                    </th>
+                    <th className="py-4 px-5 text-center w-[140px]">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {isLoading ? (
+                    <tr>
+                      <td
+                        colSpan="7"
+                        className="p-16 text-center text-slate-400 font-bold"
+                      >
+                        資料載入中...
+                      </td>
+                    </tr>
+                  ) : arData.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan="7"
+                        className="p-16 text-center text-slate-400 font-bold"
+                      >
+                        此區間查無符合條件的銷貨單紀錄
+                      </td>
+                    </tr>
+                  ) : (
+                    arData.map((row) => {
+                      const isExpanded = expandedArCustomers.has(
+                        row.customer_code,
+                      );
+                      const notes = row.delivery_notes || [];
 
-                        {isExpanded && (
-                          <tr className="bg-slate-50/90">
-                            <td colSpan="7" className="p-4 md:px-6">
-                              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden w-full">
-                                <div className="px-4 py-3 bg-slate-100/70 border-b border-slate-200 flex justify-between items-center">
-                                  <span className="text-xs font-black text-slate-600 uppercase tracking-wider">
-                                    銷貨單明細 ({row.customer_name})
+                      return (
+                        <React.Fragment key={row.customer_code}>
+                          <tr
+                            onClick={() =>
+                              toggleArCustomerRow(row.customer_code)
+                            }
+                            className="hover:bg-blue-50/40 cursor-pointer transition-colors"
+                          >
+                            <td className="py-4 px-5 font-bold text-slate-900">
+                              <div className="flex items-center gap-2.5">
+                                <span
+                                  className={`w-6 h-6 rounded-full bg-slate-100/90 flex items-center justify-center transition-transform shrink-0 ${
+                                    isExpanded
+                                      ? "rotate-180 text-blue-600 bg-blue-50"
+                                      : "text-slate-400"
+                                  }`}
+                                >
+                                  <ChevronDown size={14} />
+                                </span>
+                                <div>
+                                  <span className="font-mono text-xs text-slate-400">
+                                    [{row.customer_code}]
+                                  </span>
+                                  <div className="font-extrabold text-slate-900">
+                                    {row.customer_name}
+                                  </div>
+                                  <span className="mt-1 inline-block px-2.5 py-0.5 text-[11px] bg-slate-100/90 text-slate-600 rounded-full font-semibold">
+                                    {notes.length} 筆銷貨單
                                   </span>
                                 </div>
-                                <table className="w-full text-left border-collapse text-xs">
-                                  <thead>
-                                    <tr className="border-b border-slate-200 text-slate-400 font-bold bg-slate-50/50">
-                                      <th className="py-3 px-4">銷貨單號</th>
-                                      <th className="py-3 px-4">單據日期</th>
-                                      <th className="py-3 px-4">
-                                        產品名稱 / 規格
-                                      </th>
-                                      <th className="py-3 px-4 text-right">
-                                        出貨數量
-                                      </th>
-                                      <th className="py-3 px-4 text-right">
-                                        含稅總額
-                                      </th>
-                                      <th className="py-3 px-4 text-right">
-                                        已收金額
-                                      </th>
-                                      <th className="py-3 px-4 text-right">
-                                        尚欠金額
-                                      </th>
-                                      <th className="py-3 px-4 text-center">
-                                        付款狀態
-                                      </th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-slate-100">
-                                    {notes.map((dn) => {
-                                      const badge =
-                                        STATUS_BADGE_MAP[dn.payment_status] ||
-                                        STATUS_BADGE_MAP.UNPAID;
-                                      return (
-                                        <tr
-                                          key={dn.id}
-                                          className="hover:bg-slate-50 transition-colors"
-                                        >
-                                          <td className="py-3 px-4 font-mono font-bold text-slate-800">
-                                            {dn.note_number}
-                                          </td>
-                                          <td className="py-3 px-4 font-mono text-slate-600">
-                                            {dn.note_date}
-                                          </td>
-                                          <td className="py-3 px-4 font-bold text-slate-700">
-                                            {dn.product_name || "-"}
-                                            {dn.spec && (
-                                              <span className="ml-1.5 text-slate-400 font-normal">
-                                                ({dn.spec})
-                                              </span>
-                                            )}
-                                            {dn.return_type && (
-                                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                                <span className="px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded text-[10px] font-bold">
-                                                  {dn.return_type === "RETURN"
-                                                    ? "[退貨]"
-                                                    : "[折讓]"}
-                                                  {dn.return_detail
-                                                    ? ` ${dn.return_detail}`
-                                                    : ""}
-                                                </span>
-                                                {dn.return_date && (
-                                                  <span className="px-2 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 rounded text-[10px] font-mono font-bold">
-                                                    異動日: {dn.return_date}
-                                                  </span>
-                                                )}
-                                              </div>
-                                            )}
-                                          </td>
-                                          <td className="py-3 px-4 text-right font-mono font-bold text-slate-600">
-                                            {dn.quantity} {dn.unit}
-                                          </td>
-                                          <td className="py-3 px-4 text-right font-mono font-bold text-slate-800">
-                                            ${formatMoney(dn.grand_total)}
-                                          </td>
-                                          <td className="py-3 px-4 text-right font-mono font-bold text-emerald-600">
-                                            ${formatMoney(dn.paid_amount)}
-                                          </td>
-                                          <td className="py-3 px-4 text-right font-mono font-black text-rose-600">
-                                            ${formatMoney(dn.unpaid_amount)}
-                                          </td>
-                                          <td className="py-3 px-4 text-center">
-                                            <span
-                                              className={`inline-block px-2.5 py-1 rounded-md text-[11px] font-black border ${badge.className}`}
-                                            >
-                                              {badge.label}
-                                            </span>
-                                          </td>
-                                        </tr>
-                                      );
-                                    })}
-                                  </tbody>
-                                </table>
                               </div>
                             </td>
+                            <td className="py-4 px-5 text-right font-mono font-semibold text-slate-500">
+                              ${formatMoney(row.total_sales_amount)}
+                            </td>
+                            <td className="py-4 px-5 text-right font-mono font-semibold text-slate-500">
+                              {formatMoney(
+                                row.customer_should_impose_tax
+                                  ? row.total_tax_amount
+                                  : 0,
+                              )}
+                            </td>
+                            <td className="py-4 px-5 text-right font-mono font-extrabold text-blue-700 text-base">
+                              {formatMoney(
+                                row.customer_should_impose_tax
+                                  ? row.grand_total
+                                  : row.total_sales_amount,
+                              )}
+                            </td>
+                            <td className="py-4 px-5 text-right font-mono font-bold text-emerald-600">
+                              ${formatMoney(row.total_paid_amount)}
+                            </td>
+                            <td className="py-4 px-5 text-right font-mono font-extrabold text-rose-600 text-base">
+                              ${formatMoney(row.total_unpaid_amount)}
+                            </td>
+                            <td
+                              className="py-4 px-5 text-center"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsPrintAllSummary(false);
+                                  setPrintCustomerData(row);
+                                  setTimeout(() => window.print(), 200);
+                                }}
+                                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-full text-xs font-bold shadow-2xs transition-all inline-flex items-center gap-1.5 active:scale-95"
+                              >
+                                <Printer size={13} /> 預覽單據
+                              </button>
+                            </td>
                           </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+
+                          {isExpanded && (
+                            <tr className="bg-slate-50/70">
+                              <td colSpan="7" className="p-4 md:px-6">
+                                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden w-full">
+                                  <div className="px-4 py-3 bg-slate-50/90 border-b border-slate-200/70 flex justify-between items-center">
+                                    <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
+                                      銷貨單明細 ({row.customer_name})
+                                    </span>
+                                  </div>
+                                  <table className="w-full text-left border-collapse text-xs">
+                                    <thead>
+                                      <tr className="border-b border-slate-200/70 text-slate-400 font-bold bg-slate-50/40">
+                                        <th className="py-3 px-4">銷貨單號</th>
+                                        <th className="py-3 px-4">單據日期</th>
+                                        <th className="py-3 px-4">
+                                          產品名稱 / 規格
+                                        </th>
+                                        <th className="py-3 px-4 text-right">
+                                          出貨數量
+                                        </th>
+                                        <th className="py-3 px-4 text-right">
+                                          含稅總額
+                                        </th>
+                                        <th className="py-3 px-4 text-right">
+                                          已收金額
+                                        </th>
+                                        <th className="py-3 px-4 text-right">
+                                          尚欠金額
+                                        </th>
+                                        <th className="py-3 px-4 text-center">
+                                          付款狀態
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                      {notes.map((dn) => {
+                                        const badge =
+                                          STATUS_BADGE_MAP[dn.payment_status] ||
+                                          STATUS_BADGE_MAP.UNPAID;
+                                        const hasCurrentPeriodMovement =
+                                          Boolean(
+                                            dn.return_type &&
+                                            isDateInRange(
+                                              dn.return_date || dn.created_at,
+                                              startDate,
+                                              endDate,
+                                            ),
+                                          );
+                                        return (
+                                          <React.Fragment key={dn.id}>
+                                            <tr className="hover:bg-slate-50 transition-colors">
+                                              <td className="py-3 px-4 font-mono font-bold text-slate-800">
+                                                {dn.note_number}
+                                              </td>
+                                              <td className="py-3 px-4 font-mono text-slate-600">
+                                                {dn.note_date}
+                                              </td>
+                                              <td className="py-3 px-4 font-bold text-slate-700">
+                                                {dn.product_name || "-"}
+                                                {dn.spec && (
+                                                  <span className="ml-1.5 text-slate-400 font-normal">
+                                                    ({dn.spec})
+                                                  </span>
+                                                )}
+                                              </td>
+                                              <td className="py-3 px-4 text-right font-mono font-bold text-slate-600">
+                                                {dn.quantity} {dn.unit}
+                                              </td>
+                                              <td className="py-3 px-4 text-right font-mono font-bold text-slate-800">
+                                                ${formatMoney(dn.grand_total)}
+                                              </td>
+                                              <td className="py-3 px-4 text-right font-mono font-bold text-emerald-600">
+                                                ${formatMoney(dn.paid_amount)}
+                                              </td>
+                                              <td className="py-3 px-4 text-right font-mono font-extrabold text-rose-600">
+                                                ${formatMoney(dn.unpaid_amount)}
+                                              </td>
+                                              <td className="py-3 px-4 text-center">
+                                                <span
+                                                  className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badge.className}`}
+                                                >
+                                                  {badge.label}
+                                                </span>
+                                              </td>
+                                            </tr>
+
+                                            {hasCurrentPeriodMovement && (
+                                              <tr className="bg-rose-50/20">
+                                                <td
+                                                  colSpan="8"
+                                                  className="px-4 pb-3.5 pt-1"
+                                                >
+                                                  <DeliveryNoteAnomalyVerticalCard
+                                                    dn={dn}
+                                                  />
+                                                </td>
+                                              </tr>
+                                            )}
+                                          </React.Fragment>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
@@ -1907,8 +2335,8 @@ export default function AccountingPage() {
 
   const renderMisc = () => {
     return (
-      <div className="space-y-6">
-        <div className="flex flex-col md:flex-row justify-between items-center gap-4">
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4 bg-white rounded-[24px] border border-slate-200/80 shadow-2xs p-4 md:p-5">
           <DateFilter />
           <button
             type="button"
@@ -1917,114 +2345,124 @@ export default function AccountingPage() {
               setMiscForm(initialMiscForm);
               setIsMiscModalOpen(true);
             }}
-            className="bg-[#007AFF] hover:bg-[#0056b3] text-white px-6 py-2.5 rounded-xl shadow-sm transition-all text-sm font-bold flex items-center gap-2"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-full shadow-[0_4px_12px_rgba(37,99,235,0.25)] transition-all text-xs md:text-sm font-bold flex items-center justify-center gap-2 active:scale-95"
           >
-            <Plus size={18} strokeWidth={2.5} /> 紀錄新收支
+            <Plus size={17} strokeWidth={2.5} /> 紀錄新收支
           </button>
         </div>
 
-        <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 overflow-hidden">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-widest text-slate-400 font-black">
-                <th className="p-5 text-center w-[120px]">日期</th>
-                <th className="p-5">類型</th>
-                <th className="p-5">類別 (摘要)</th>
-                <th className="p-5 text-right">金額</th>
-                <th className="p-5">備註</th>
-                <th className="p-5">登錄人</th>
-                <th className="p-5 text-center">操作</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td
-                    colSpan="7"
-                    className="p-16 text-center text-slate-400 font-bold"
-                  >
-                    資料載入中...
-                  </td>
+        <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
+          <div className="overflow-x-auto custom-scrollbar">
+            <table className="w-full text-left border-collapse min-w-[780px]">
+              <thead>
+                <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+                  <th className="py-4 px-5 text-center w-[120px]">日期</th>
+                  <th className="py-4 px-5">類型</th>
+                  <th className="py-4 px-5">類別 (摘要)</th>
+                  <th className="py-4 px-5 text-right">金額</th>
+                  <th className="py-4 px-5">備註</th>
+                  <th className="py-4 px-5">登錄人</th>
+                  <th className="py-4 px-5 text-center">操作</th>
                 </tr>
-              ) : miscRecords.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan="7"
-                    className="p-16 text-center text-slate-400 font-bold"
-                  >
-                    此區間無雜支紀錄
-                  </td>
-                </tr>
-              ) : (
-                miscRecords.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="hover:bg-slate-50/50 transition-colors group"
-                  >
-                    <td className="p-4 text-center font-mono font-bold text-slate-600">
-                      {row.transaction_date}
-                    </td>
-                    <td className="p-4">
-                      <span
-                        className={`px-2.5 py-1 rounded-md text-[10px] font-black border ${row.transaction_type === "INCOME" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-rose-50 text-rose-700 border-rose-200"}`}
-                      >
-                        {row.transaction_type === "INCOME"
-                          ? "收入(入零用金)"
-                          : "應付費用"}
-                      </span>
-                    </td>
-                    <td className="p-4 font-black text-slate-800">
-                      <div className="flex items-center gap-2">
-                        {row.category}
-                        {row.sub_category && row.sub_category !== "OTHER" && (
-                          <span className="px-2 py-0.5 bg-slate-100 text-slate-500 rounded text-[10px] font-bold">
-                            {row.sub_category}
-                          </span>
-                        )}
-                      </div>
-                    </td>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {isLoading ? (
+                  <tr>
                     <td
-                      className={`p-4 text-right font-mono font-black text-base ${row.transaction_type === "INCOME" ? "text-emerald-600" : "text-slate-700"}`}
+                      colSpan="7"
+                      className="p-16 text-center text-slate-400 font-bold"
                     >
-                      {row.transaction_type === "EXPENSE" ? "-" : ""}$
-                      {formatMoney(row.amount)}
-                    </td>
-                    <td
-                      className="p-4 text-slate-500 font-medium max-w-xs truncate"
-                      title={row.note}
-                    >
-                      {row.note || "-"}
-                    </td>
-                    <td className="p-4 text-slate-500 text-xs font-bold">
-                      {row.creator_name}
-                    </td>
-                    <td className="p-4 text-center">
-                      <div className="flex w-full justify-center gap-2 opacity-60 group-hover:opacity-100 transition-opacity">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingMisc(row);
-                            setMiscForm({ ...row });
-                            setIsMiscModalOpen(true);
-                          }}
-                          className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                        >
-                          <Edit2 size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMisc(row.id)}
-                          className="p-1.5 text-rose-600 hover:bg-red-50 rounded-lg transition-colors"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
+                      資料載入中...
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : miscRecords.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan="7"
+                      className="p-16 text-center text-slate-400 font-bold"
+                    >
+                      此區間無雜支紀錄
+                    </td>
+                  </tr>
+                ) : (
+                  miscRecords.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="hover:bg-slate-50/70 transition-colors group"
+                    >
+                      <td className="py-4 px-5 text-center font-mono font-bold text-slate-600">
+                        {row.transaction_date}
+                      </td>
+                      <td className="py-4 px-5">
+                        <span
+                          className={`px-3 py-1 rounded-full text-[11px] font-bold border ${
+                            row.transaction_type === "INCOME"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                              : "bg-rose-50 text-rose-700 border-rose-200/80"
+                          }`}
+                        >
+                          {row.transaction_type === "INCOME"
+                            ? "收入(入零用金)"
+                            : "應付費用"}
+                        </span>
+                      </td>
+                      <td className="py-4 px-5 font-bold text-slate-900">
+                        <div className="flex items-center gap-2">
+                          {row.category}
+                          {row.sub_category && row.sub_category !== "OTHER" && (
+                            <span className="px-2.5 py-0.5 bg-slate-100 text-slate-600 rounded-full text-[11px] font-semibold">
+                              {row.sub_category}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td
+                        className={`py-4 px-5 text-right font-mono font-extrabold text-base ${
+                          row.transaction_type === "INCOME"
+                            ? "text-emerald-600"
+                            : "text-slate-800"
+                        }`}
+                      >
+                        {row.transaction_type === "EXPENSE" ? "-" : ""}$
+                        {formatMoney(row.amount)}
+                      </td>
+                      <td
+                        className="py-4 px-5 text-slate-500 font-medium max-w-xs truncate"
+                        title={row.note}
+                      >
+                        {row.note || "-"}
+                      </td>
+                      <td className="py-4 px-5 text-slate-500 text-xs font-bold">
+                        {row.creator_name}
+                      </td>
+                      <td className="py-4 px-5 text-center">
+                        <div className="flex w-full justify-center gap-1.5 opacity-70 group-hover:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMisc(row);
+                              setMiscForm({ ...row });
+                              setIsMiscModalOpen(true);
+                            }}
+                            className="p-2 text-blue-600 hover:bg-blue-50 rounded-full transition-colors"
+                          >
+                            <Edit2 size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMisc(row.id)}
+                            className="p-2 text-rose-600 hover:bg-rose-50 rounded-full transition-colors"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     );
@@ -2033,9 +2471,9 @@ export default function AccountingPage() {
   const renderPayments = () => {
     const tableData = paymentSubTab === "ALL" ? payments : pendingChecks;
     return (
-      <div className="space-y-6">
-        <div className="flex flex-col md:flex-row justify-between items-center gap-4">
-          <div className="flex gap-2 p-1 bg-slate-200/50 rounded-2xl border border-slate-200/50 w-fit">
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4 bg-white rounded-[24px] border border-slate-200/80 shadow-2xs p-4 md:p-5">
+          <div className="flex gap-2 p-1 bg-slate-100/80 rounded-full border border-slate-200/60 w-fit overflow-x-auto">
             <SubTabButton
               label="所有收付款明細"
               isActive={paymentSubTab === "ALL"}
@@ -2053,306 +2491,322 @@ export default function AccountingPage() {
               resetPaymentModal();
               setIsPaymentModalOpen(true);
             }}
-            className="bg-[#007AFF] hover:bg-[#0056b3] text-white px-6 py-2.5 rounded-xl shadow-sm transition-all text-sm font-bold flex items-center gap-2"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-full shadow-[0_4px_12px_rgba(37,99,235,0.25)] transition-all text-xs md:text-sm font-bold flex items-center justify-center gap-2 active:scale-95"
           >
-            <Wallet size={18} strokeWidth={2.5} /> 新增金流沖銷
+            <Wallet size={17} strokeWidth={2.5} /> 新增金流沖銷
           </button>
         </div>
 
-        <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 overflow-hidden">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-widest text-slate-400 font-black">
-                <th className="p-5 pl-8 w-[30%]">日期</th>
-                <th className="p-5">客戶名稱</th>
-                <th className="p-5">收付方式</th>
-                <th className="p-5 text-right">收付總額</th>
-                <th className="p-5 text-center">操作</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td
-                    colSpan="6"
-                    className="p-16 text-center text-slate-400 font-bold"
-                  >
-                    資料載入中...
-                  </td>
+        <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
+          <div className="overflow-x-auto custom-scrollbar">
+            <table className="w-full text-left border-collapse min-w-[720px]">
+              <thead>
+                <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+                  <th className="py-4 px-6 w-[25%]">日期</th>
+                  <th className="py-4 px-5">對象名稱</th>
+                  <th className="py-4 px-5">收付方式</th>
+                  <th className="py-4 px-5 text-right">收付總額</th>
+                  <th className="py-4 px-5 text-center">操作</th>
                 </tr>
-              ) : tableData.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan="6"
-                    className="p-16 text-center text-slate-400 font-bold"
-                  >
-                    查無金流紀錄
-                  </td>
-                </tr>
-              ) : (
-                tableData.map((row) => {
-                  const checks = row.checks || [];
-                  const writeOffs = row.write_offs || [];
-                  const hasUnclearedChecks = checks.some((c) => !c.is_cleared);
-                  const firstUnclearedCheck = checks.find((c) => !c.is_cleared);
-                  const isExpandable =
-                    row.method_details?.length > 0 ||
-                    checks.length > 0 ||
-                    writeOffs.length > 0;
-                  const isExpanded = expandedPaymentRows.has(row.id);
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {isLoading ? (
+                  <tr>
+                    <td
+                      colSpan="5"
+                      className="p-16 text-center text-slate-400 font-bold"
+                    >
+                      資料載入中...
+                    </td>
+                  </tr>
+                ) : tableData.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan="5"
+                      className="p-16 text-center text-slate-400 font-bold"
+                    >
+                      查無金流紀錄
+                    </td>
+                  </tr>
+                ) : (
+                  tableData.map((row) => {
+                    const checks = row.checks || [];
+                    const writeOffs = row.write_offs || [];
+                    const hasUnclearedChecks = checks.some(
+                      (c) => !c.is_cleared,
+                    );
+                    const firstUnclearedCheck = checks.find(
+                      (c) => !c.is_cleared,
+                    );
+                    const isExpandable =
+                      row.method_details?.length > 0 ||
+                      checks.length > 0 ||
+                      writeOffs.length > 0;
+                    const isExpanded = expandedPaymentRows.has(row.id);
 
-                  return (
-                    <React.Fragment key={row.id}>
-                      <tr
-                        className={`transition-colors group ${
-                          hasUnclearedChecks && paymentSubTab === "ALL"
-                            ? "bg-amber-50/30"
-                            : ""
-                        } ${
-                          isExpandable
-                            ? "hover:bg-slate-50/80 cursor-pointer"
-                            : "hover:bg-slate-50/50"
-                        }`}
-                        onClick={() => isExpandable && togglePaymentRow(row.id)}
-                      >
-                        <td className="p-4 pl-6 relative text-left">
-                          <div className="flex items-center gap-3">
-                            {isExpandable ? (
-                              <ChevronDown
-                                size={16}
-                                className={`text-slate-400 transition-transform shrink-0 ${
-                                  isExpanded ? "rotate-180 text-blue-600" : ""
-                                }`}
-                              />
-                            ) : (
-                              <div className="w-4 shrink-0"></div>
-                            )}
-                            <span className="font-mono font-bold text-slate-700">
-                              {row.payment_date}
+                    return (
+                      <React.Fragment key={row.id}>
+                        <tr
+                          className={`transition-colors group ${
+                            hasUnclearedChecks && paymentSubTab === "ALL"
+                              ? "bg-amber-50/30"
+                              : ""
+                          } ${
+                            isExpandable
+                              ? "hover:bg-slate-50/80 cursor-pointer"
+                              : "hover:bg-slate-50/50"
+                          }`}
+                          onClick={() =>
+                            isExpandable && togglePaymentRow(row.id)
+                          }
+                        >
+                          <td className="py-4 px-6 relative text-left">
+                            <div className="flex items-center gap-3">
+                              {isExpandable ? (
+                                <span
+                                  className={`w-6 h-6 rounded-full bg-slate-100/90 flex items-center justify-center transition-transform shrink-0 ${
+                                    isExpanded
+                                      ? "rotate-180 text-blue-600 bg-blue-50"
+                                      : "text-slate-400"
+                                  }`}
+                                >
+                                  <ChevronDown size={14} />
+                                </span>
+                              ) : (
+                                <div className="w-6 shrink-0" />
+                              )}
+                              <span className="font-mono font-bold text-slate-700">
+                                {row.payment_date}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-4 px-5 font-bold text-slate-900">
+                            <span
+                              className={`text-[11px] px-2 py-0.5 rounded-full border mr-2 font-bold ${
+                                row.partner_type === "CUSTOMER"
+                                  ? "bg-blue-50 text-blue-700 border-blue-200/80"
+                                  : "bg-purple-50 text-purple-700 border-purple-200/80"
+                              }`}
+                            >
+                              {row.partner_type === "CUSTOMER" ? "收" : "付"}
                             </span>
-                          </div>
-                        </td>
-                        <td className="p-4 font-black text-slate-800">
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded border mr-2 font-black ${
+                            {writeOffs.find(
+                              (w) => w.delivery_note_return_type !== null,
+                            ) && (
+                              <span className="text-[11px] px-2 py-0.5 rounded-full border mr-2 font-bold text-amber-800 bg-amber-50 border-amber-200/80">
+                                異常
+                              </span>
+                            )}
+                            {row.partner_type === "CUSTOMER"
+                              ? row.customer_name
+                              : row.provider_name}
+                          </td>
+                          <td className="py-4 px-5">
+                            <span className="text-xs font-bold text-slate-600 px-3 py-1 bg-slate-100/90 rounded-full border border-slate-200/70">
+                              {row.payment_method === "CASH"
+                                ? "現金"
+                                : row.payment_method === "TRANSFER"
+                                  ? "銀行轉帳"
+                                  : row.payment_method === "MIXED"
+                                    ? "複合收付"
+                                    : "支票"}
+                            </span>
+                          </td>
+                          <td
+                            className={`py-4 px-5 text-right font-mono font-extrabold text-base ${
                               row.partner_type === "CUSTOMER"
-                                ? "bg-blue-50 text-blue-600 border-blue-200"
-                                : "bg-purple-50 text-purple-600 border-purple-200"
+                                ? "text-blue-600"
+                                : "text-slate-800"
                             }`}
                           >
-                            {row.partner_type === "CUSTOMER" ? "收" : "付"}
-                          </span>
-                          {writeOffs.find(
-                            (w) => w.delivery_note_return_type !== null,
-                          ) && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-lg border mr-2 font-black text-amber-700 bg-amber-50 border-amber-200">
-                              異常
-                            </span>
-                          )}
-                          {row.partner_type === "CUSTOMER"
-                            ? row.customer_name
-                            : row.provider_name}
-                        </td>
-                        <td className="p-4">
-                          <span className="text-xs font-bold text-slate-600 px-3 py-1 bg-slate-100 rounded-xl border border-slate-200">
-                            {row.payment_method === "CASH"
-                              ? "現金"
-                              : row.payment_method === "TRANSFER"
-                                ? "銀行轉帳"
-                                : row.payment_method === "MIXED"
-                                  ? "複合收付"
-                                  : "支票"}
-                          </span>
-                        </td>
-                        <td
-                          className={`p-4 text-right font-mono font-black text-base ${
-                            row.partner_type === "CUSTOMER"
-                              ? "text-blue-600"
-                              : "text-slate-700"
-                          }`}
-                        >
-                          ${formatMoney(row.amount)}
-                        </td>
-                        <td className="p-4 text-center">
-                          <div className="flex w-full justify-center gap-2">
-                            {hasUnclearedChecks && firstUnclearedCheck && (
+                            ${formatMoney(row.amount)}
+                          </td>
+                          <td className="py-4 px-5 text-center">
+                            <div className="flex w-full justify-center gap-2">
+                              {hasUnclearedChecks && firstUnclearedCheck && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleClearCheckDirect(
+                                      row.id,
+                                      firstUnclearedCheck.id,
+                                      checkClearDates[firstUnclearedCheck.id] ||
+                                        new Date().toISOString().split("T")[0],
+                                    );
+                                  }}
+                                  className="px-3.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200/90 hover:bg-emerald-600 hover:text-white rounded-full transition-all text-xs font-bold whitespace-nowrap"
+                                >
+                                  確認兌現
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleClearCheckDirect(
-                                    row.id,
-                                    firstUnclearedCheck.id,
-                                    checkClearDates[firstUnclearedCheck.id] ||
-                                      new Date().toISOString().split("T")[0],
-                                  );
+                                  handleDeletePayment(row.id);
                                 }}
-                                className="px-3 py-1.5 bg-emerald-50 text-emerald-600 border border-emerald-200 hover:bg-emerald-500 hover:text-white rounded-lg transition-all text-xs font-bold shadow-sm whitespace-nowrap"
+                                className="px-3.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-200/90 hover:bg-rose-600 hover:text-white rounded-full transition-all text-xs font-bold whitespace-nowrap opacity-80 group-hover:opacity-100"
                               >
-                                確認兌現
+                                作廢
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeletePayment(row.id);
-                              }}
-                              className="px-3 py-1.5 bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-500 hover:text-white rounded-lg transition-all text-xs font-bold shadow-sm whitespace-nowrap opacity-70 group-hover:opacity-100"
-                            >
-                              作廢
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-
-                      {isExpanded && (
-                        <tr className="bg-slate-100/60 border-b border-slate-200 shadow-inner">
-                          <td colSpan={6} className="p-6 md:px-12">
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
-                                <h4 className="text-xs font-black text-slate-500 uppercase tracking-widest border-b border-slate-100 pb-2">
-                                  收付款方式組成
-                                </h4>
-                                <div className="space-y-2.5">
-                                  {row.method_details?.length > 0 ? (
-                                    row.method_details.map((md, idx) => (
-                                      <div
-                                        key={idx}
-                                        className="flex justify-between items-center py-2.5 px-4 bg-slate-50/80 rounded-xl border border-slate-100"
-                                      >
-                                        <span className="text-xs font-bold text-slate-600">
-                                          {md.payment_method === "TRANSFER"
-                                            ? "銀行轉帳"
-                                            : md.payment_method === "CASH"
-                                              ? "現金"
-                                              : "支票彙整"}
-                                        </span>
-                                        <span className="font-mono text-base font-black text-slate-800">
-                                          ${formatMoney(md.amount)}
-                                        </span>
-                                      </div>
-                                    ))
-                                  ) : (
-                                    <div className="text-xs text-slate-400 font-medium py-3 text-center">
-                                      無直接明細
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
-                                <h4 className="text-xs font-black text-slate-500 uppercase tracking-widest border-b border-slate-100 pb-2">
-                                  支票明細
-                                </h4>
-                                <div className="space-y-3">
-                                  {checks.length > 0 ? (
-                                    checks.map((chk) => (
-                                      <div
-                                        key={chk.id}
-                                        className="p-4 bg-amber-50/40 border border-amber-200/80 rounded-xl space-y-2 text-xs shadow-sm"
-                                      >
-                                        <div className="flex justify-between items-center font-black">
-                                          <span className="font-mono text-sm text-amber-800">
-                                            #{chk.check_number}
-                                          </span>
-                                          <span className="font-mono text-base font-black text-slate-900">
-                                            ${formatMoney(chk.amount)}
-                                          </span>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-1.5 text-slate-600 font-bold pt-1 items-center">
-                                          <div>
-                                            銀行: {chk.issuer_bank || "-"}
-                                          </div>
-                                          <div>
-                                            收票日: {chk.received_date || "-"}
-                                          </div>
-                                          <div>到期日: {chk.due_date}</div>
-                                          <div>
-                                            {chk.is_cleared
-                                              ? `兌現日：${chk.cleared_date || "-"}`
-                                              : "待兌現：-"}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    ))
-                                  ) : (
-                                    <div className="text-xs text-slate-400 font-medium py-3 text-center">
-                                      無包含支票
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
-                                <h4 className="text-xs font-black text-slate-500 uppercase tracking-widest border-b border-slate-100 pb-2">
-                                  本次沖銷單據明細
-                                </h4>
-                                <div className="space-y-3">
-                                  {writeOffs.length > 0 ? (
-                                    writeOffs.map((wo, idx) => (
-                                      <div
-                                        key={idx}
-                                        className="p-3 bg-blue-50/50 border border-blue-200/70 rounded-xl flex justify-between items-center shadow-sm"
-                                      >
-                                        <div>
-                                          <div className="font-mono font-black text-slate-800 text-sm">
-                                            {wo.delivery_note_number ||
-                                              `PR#${wo.purchase_requisition}`}
-                                          </div>
-                                          <div className="text-[11px] font-bold text-slate-400">
-                                            {wo.delivery_note_date ||
-                                              wo.purchase_requisition_date}
-                                          </div>
-                                        </div>
-                                        <div className="text-right">
-                                          <div className="font-mono text-blue-700 font-black text-sm">
-                                            沖銷 $
-                                            {formatMoney(wo.allocated_amount)}
-                                          </div>
-                                          {wo.delivery_note_grand_total && (
-                                            <div className="text-[10px] text-slate-400 font-mono font-bold">
-                                              單據總額 $
-                                              {formatMoney(
-                                                wo.delivery_note_grand_total,
-                                              )}
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                    ))
-                                  ) : (
-                                    <div className="text-xs text-slate-400 font-medium py-3 text-center">
-                                      無綁定沖銷單據
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
                             </div>
                           </td>
                         </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+
+                        {isExpanded && (
+                          <tr className="bg-slate-50/80 border-b border-slate-200/70">
+                            <td colSpan={5} className="p-5 md:px-8">
+                              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                                <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3.5">
+                                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100 pb-2">
+                                    收付款方式組成
+                                  </h4>
+                                  <div className="space-y-2">
+                                    {row.method_details?.length > 0 ? (
+                                      row.method_details.map((md, idx) => (
+                                        <div
+                                          key={idx}
+                                          className="flex justify-between items-center py-2.5 px-4 bg-slate-50/80 rounded-xl border border-slate-200/50"
+                                        >
+                                          <span className="text-xs font-bold text-slate-600">
+                                            {md.payment_method === "TRANSFER"
+                                              ? "銀行轉帳"
+                                              : md.payment_method === "CASH"
+                                                ? "現金"
+                                                : "支票彙整"}
+                                          </span>
+                                          <span className="font-mono text-sm font-extrabold text-slate-900">
+                                            ${formatMoney(md.amount)}
+                                          </span>
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <div className="text-xs text-slate-400 font-medium py-3 text-center">
+                                        無直接明細
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3.5">
+                                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100 pb-2">
+                                    支票明細
+                                  </h4>
+                                  <div className="space-y-2.5">
+                                    {checks.length > 0 ? (
+                                      checks.map((chk) => (
+                                        <div
+                                          key={chk.id}
+                                          className="p-3.5 bg-amber-50/40 border border-amber-200/80 rounded-xl space-y-1.5 text-xs"
+                                        >
+                                          <div className="flex justify-between items-center font-bold">
+                                            <span className="font-mono text-sm text-amber-800">
+                                              #{chk.check_number}
+                                            </span>
+                                            <span className="font-mono text-sm font-extrabold text-slate-900">
+                                              ${formatMoney(chk.amount)}
+                                            </span>
+                                          </div>
+                                          <div className="grid grid-cols-2 gap-1 text-slate-600 font-semibold pt-1 items-center">
+                                            <div>
+                                              銀行: {chk.issuer_bank || "-"}
+                                            </div>
+                                            <div>
+                                              收票日: {chk.received_date || "-"}
+                                            </div>
+                                            <div>到期日: {chk.due_date}</div>
+                                            <div>
+                                              {chk.is_cleared
+                                                ? `兌現日：${chk.cleared_date || "-"}`
+                                                : "待兌現：-"}
+                                            </div>
+                                          </div>
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <div className="text-xs text-slate-400 font-medium py-3 text-center">
+                                        無包含支票
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3.5">
+                                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100 pb-2">
+                                    本次沖銷單據明細
+                                  </h4>
+                                  <div className="space-y-2.5">
+                                    {writeOffs.length > 0 ? (
+                                      writeOffs.map((wo, idx) => (
+                                        <div
+                                          key={idx}
+                                          className="p-3 bg-blue-50/50 border border-blue-200/70 rounded-xl flex justify-between items-center"
+                                        >
+                                          <div>
+                                            <div className="font-mono font-bold text-slate-900 text-sm">
+                                              {wo.delivery_note_number ||
+                                                `PR#${wo.purchase_requisition}`}
+                                            </div>
+                                            <div className="text-[11px] font-semibold text-slate-400">
+                                              {wo.delivery_note_date ||
+                                                wo.purchase_requisition_date}
+                                            </div>
+                                          </div>
+                                          <div className="text-right">
+                                            <div className="font-mono text-blue-700 font-extrabold text-sm">
+                                              沖銷 $
+                                              {formatMoney(wo.allocated_amount)}
+                                            </div>
+                                            {wo.delivery_note_grand_total && (
+                                              <div className="text-[10px] text-slate-400 font-mono font-bold">
+                                                單據總額 $
+                                                {formatMoney(
+                                                  wo.delivery_note_grand_total,
+                                                )}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <div className="text-xs text-slate-400 font-medium py-3 text-center">
+                                        無綁定沖銷單據
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     );
   };
 
   return (
-    <div className="p-6 md:p-8 max-w-[1400px] mx-auto bg-slate-50 min-h-screen font-sans text-slate-800 w-full">
+    <div className="p-5 md:p-8 lg:p-10 max-w-[1400px] mx-auto bg-slate-50/60 min-h-screen font-sans text-slate-800 w-full">
       <div className="print:hidden">
-        <div className="flex justify-between items-center mb-6">
-          <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-            財務與會計中心
-          </h2>
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-3">
+          <div>
+            <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 tracking-tight">
+              財務與會計中心
+            </h2>
+            <p className="text-slate-500 mt-1 text-sm font-medium">
+              管理應收應付對帳、退貨折讓異動、雜支零用金與金流沖銷
+            </p>
+          </div>
         </div>
 
-        <div className="flex bg-slate-200/60 p-1.5 rounded-3xl mb-8 w-fit">
+        <div className="inline-flex bg-slate-200/70 backdrop-blur-md p-1 rounded-full mb-7 w-fit shadow-inner border border-slate-200/60 overflow-x-auto max-w-full">
           <TabButton
             label="對帳與欠款"
             icon={FileText}
@@ -2380,56 +2834,59 @@ export default function AccountingPage() {
 
       {/* 🌟 貨品異動 (退貨/折讓) Modal */}
       {goodsMovementModal.isOpen && (
-        <div className="fixed inset-0 z-[80] bg-slate-900/50 backdrop-blur-sm flex justify-center items-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
-            <div className="p-6 pb-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-              <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
-                <RefreshCw className="text-blue-600" size={18} /> 銷貨單貨品異動
+        <div className="fixed inset-0 z-[80] bg-slate-900/45 backdrop-blur-sm flex justify-center items-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-[28px] shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200/80 animate-in zoom-in-95 duration-150">
+            <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
+              <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <RefreshCw size={16} strokeWidth={2.4} />
+                </span>
+                <span>銷貨單貨品異動</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setGoodsMovementModal(initialGoodsMovementModal)}
-                className="text-slate-400 hover:text-slate-600 text-2xl"
+                className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100/80 text-slate-500 hover:text-slate-800 hover:bg-slate-200/80 text-lg font-bold transition-colors"
               >
                 ×
               </button>
             </div>
 
             <form onSubmit={handleSaveGoodsMovement} className="p-6 space-y-5">
-              <div className="grid grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+              <div className="grid grid-cols-3 gap-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/70">
                 <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     銷貨單號
                   </span>
-                  <div className="text-sm font-mono font-black text-slate-800">
+                  <div className="text-sm font-mono font-extrabold text-slate-900 mt-0.5">
                     {goodsMovementModal.noteNumber || "-"}
                   </div>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     生產單號
                   </span>
-                  <div className="text-sm font-mono font-black text-slate-800">
+                  <div className="text-sm font-mono font-extrabold text-slate-900 mt-0.5">
                     {goodsMovementModal.productionOrderNumber}
                   </div>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     規格
                   </span>
-                  <div className="text-sm font-bold text-slate-700 truncate">
+                  <div className="text-sm font-bold text-slate-700 truncate mt-0.5">
                     {goodsMovementModal.spec || "-"}
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-2 uppercase">
+                  <label className="block text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">
                     異動類型 *
                   </label>
                   <div className="flex gap-4 pt-1">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-sm">
+                    <label className="flex items-center gap-2 cursor-pointer font-bold text-sm text-slate-800">
                       <input
                         type="radio"
                         name="returnType"
@@ -2445,7 +2902,7 @@ export default function AccountingPage() {
                       />
                       退貨
                     </label>
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-sm">
+                    <label className="flex items-center gap-2 cursor-pointer font-bold text-sm text-slate-800">
                       <input
                         type="radio"
                         name="returnType"
@@ -2465,7 +2922,7 @@ export default function AccountingPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">
+                  <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                     異動日期 *
                   </label>
                   <input
@@ -2478,13 +2935,67 @@ export default function AccountingPage() {
                         returnDate: e.target.value,
                       })
                     }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-slate-800 outline-none focus:border-blue-500"
+                    className="w-full h-11 px-3.5 border border-slate-200/90 rounded-xl text-sm font-bold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                   />
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50/70 p-4 rounded-2xl border border-slate-200/70">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                    {goodsMovementModal.returnType === "ALLOWANCE"
+                      ? "折讓金額"
+                      : "退貨金額"}
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">
+                      $
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={goodsMovementModal.returnAmount}
+                      onChange={(e) =>
+                        setGoodsMovementModal({
+                          ...goodsMovementModal,
+                          returnAmount: e.target.value,
+                        })
+                      }
+                      placeholder="0"
+                      className="w-full h-11 pl-8 pr-3.5 bg-white border border-slate-200/90 rounded-xl text-sm font-mono font-extrabold text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                    退回數量 ({goodsMovementModal.unit || "KG"})
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={goodsMovementModal.returnQty}
+                      onChange={(e) =>
+                        setGoodsMovementModal({
+                          ...goodsMovementModal,
+                          returnQty: e.target.value,
+                        })
+                      }
+                      placeholder="0"
+                      className="w-full h-11 pl-3.5 pr-12 bg-white border border-slate-200/90 rounded-xl text-sm font-mono font-extrabold text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                    />
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                      {goodsMovementModal.unit || "KG"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-bold text-slate-500 mb-2 uppercase">
+                <label className="block text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">
                   品項選擇（勾選被退貨品項） *
                 </label>
                 <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar">
@@ -2494,10 +3005,10 @@ export default function AccountingPage() {
                     return (
                       <label
                         key={item.id}
-                        className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border cursor-pointer transition-all select-none ${
+                        className={`flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl border cursor-pointer transition-all select-none ${
                           isChecked
                             ? "bg-blue-50/70 border-blue-300 text-slate-900"
-                            : "bg-slate-50 border-slate-200 text-slate-500"
+                            : "bg-slate-50/70 border-slate-200/80 text-slate-500"
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -2538,7 +3049,7 @@ export default function AccountingPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">
+                <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                   退貨細節（破損／污染包數與狀況紀錄） *
                 </label>
                 <textarea
@@ -2552,23 +3063,23 @@ export default function AccountingPage() {
                     })
                   }
                   placeholder="例如：3包污染、2袋破損..."
-                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold text-slate-800 outline-none focus:border-blue-500 resize-none"
+                  className="w-full px-4 py-2.5 border border-slate-200/90 rounded-2xl text-sm font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 resize-none"
                 />
               </div>
 
-              <div className="pt-2 flex justify-end gap-3 border-t border-slate-100">
+              <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() =>
                     setGoodsMovementModal(initialGoodsMovementModal)
                   }
-                  className="px-5 py-2.5 text-slate-600 bg-slate-100 hover:bg-slate-200 text-sm font-bold rounded-xl transition-colors"
+                  className="px-5 py-2.5 text-slate-600 bg-slate-100/90 hover:bg-slate-200/80 text-xs md:text-sm font-bold rounded-full transition-colors"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 text-white bg-blue-600 hover:bg-blue-700 text-sm font-bold rounded-xl shadow-sm transition-all"
+                  className="px-6 py-2.5 text-white bg-blue-600 hover:bg-blue-700 text-xs md:text-sm font-bold rounded-full shadow-2xs transition-all active:scale-95"
                 >
                   確認送出異動
                 </button>
@@ -2596,25 +3107,27 @@ export default function AccountingPage() {
       )}
 
       {isMiscModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm overflow-y-auto flex justify-center items-start p-4 pt-12 pb-20">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden">
-            <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
-              <h3 className="text-xl font-black text-slate-800 flex items-center gap-2">
-                <Receipt className="text-blue-500" />
-                {editingMisc ? "編輯雜支紀錄" : "紀錄新收支"}
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm overflow-y-auto flex justify-center items-start p-4 pt-12 pb-20">
+          <div className="bg-white rounded-[28px] shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200/80">
+            <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
+              <h3 className="text-lg md:text-xl font-extrabold text-slate-900 flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <Receipt size={17} />
+                </span>
+                <span>{editingMisc ? "編輯雜支紀錄" : "紀錄新收支"}</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setIsMiscModalOpen(false)}
-                className="text-slate-400 hover:text-rose-500 text-2xl transition-colors"
+                className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100/80 text-slate-500 hover:text-rose-600 hover:bg-rose-50 text-lg font-bold transition-colors"
               >
                 ×
               </button>
             </div>
             <form onSubmit={handleSaveMisc} className="p-6 space-y-5">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                     收支大項 *
                   </label>
                   <CustomSelect
@@ -2629,7 +3142,7 @@ export default function AccountingPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                     次項分類 *
                   </label>
                   <CustomSelect
@@ -2649,7 +3162,7 @@ export default function AccountingPage() {
                 </div>
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                   日期 *
                 </label>
                 <input
@@ -2662,11 +3175,11 @@ export default function AccountingPage() {
                       transaction_date: e.target.value,
                     })
                   }
-                  className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-blue-500"
+                  className="w-full h-11 px-4 border border-slate-200/90 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                   金額 *
                 </label>
                 <div className="relative">
@@ -2681,13 +3194,13 @@ export default function AccountingPage() {
                     onChange={(e) =>
                       setMiscForm({ ...miscForm, amount: e.target.value })
                     }
-                    className="w-full pl-8 pr-4 py-2.5 border border-slate-300 rounded-xl text-lg font-mono font-black text-slate-800 outline-none focus:border-blue-500"
+                    className="w-full h-11 pl-8 pr-4 border border-slate-200/90 rounded-xl text-lg font-mono font-extrabold text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                     placeholder="0"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                   類別摘要 *
                 </label>
                 <input
@@ -2698,11 +3211,11 @@ export default function AccountingPage() {
                     setMiscForm({ ...miscForm, category: e.target.value })
                   }
                   placeholder="例如: 電話費、購買文具"
-                  className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-bold text-slate-800 outline-none focus:border-blue-500"
+                  className="w-full h-11 px-4 border border-slate-200/90 rounded-xl text-sm font-bold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                   備註說明
                 </label>
                 <textarea
@@ -2711,21 +3224,21 @@ export default function AccountingPage() {
                     setMiscForm({ ...miscForm, note: e.target.value })
                   }
                   rows="3"
-                  className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium text-slate-800 outline-none focus:border-blue-500 resize-none"
+                  className="w-full px-4 py-2.5 border border-slate-200/90 rounded-2xl text-sm font-medium text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 resize-none"
                   placeholder="選填..."
                 />
               </div>
-              <div className="pt-2 flex justify-end gap-3">
+              <div className="pt-2 flex justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsMiscModalOpen(false)}
-                  className="px-6 py-2.5 text-slate-600 bg-slate-100 hover:bg-slate-200 text-sm font-bold rounded-xl transition-colors"
+                  className="px-5 py-2.5 text-slate-600 bg-slate-100/90 hover:bg-slate-200/80 text-xs md:text-sm font-bold rounded-full transition-colors"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-8 py-2.5 text-white bg-[#007AFF] hover:bg-[#0056b3] text-sm font-bold rounded-xl shadow-sm transition-all"
+                  className="px-7 py-2.5 text-white bg-blue-600 hover:bg-blue-700 text-xs md:text-sm font-bold rounded-full shadow-2xs transition-all active:scale-95"
                 >
                   儲存紀錄
                 </button>
@@ -2736,25 +3249,28 @@ export default function AccountingPage() {
       )}
 
       {isPaymentModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm overflow-y-auto flex justify-center items-start p-4 pt-8 pb-16">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col">
-            <div className="p-6 border-b border-slate-200 flex justify-between items-center bg-white">
-              <h3 className="text-xl font-black text-slate-800 flex items-center gap-2">
-                <Wallet className="text-blue-600" /> 建立金流沖銷紀錄
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm overflow-y-auto flex justify-center items-start p-4 pt-8 pb-16">
+          <div className="bg-white rounded-[28px] shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col border border-slate-200/80">
+            <div className="px-6 py-5 border-b border-slate-200/70 flex justify-between items-center bg-white">
+              <h3 className="text-lg md:text-xl font-extrabold text-slate-900 flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <Wallet size={18} />
+                </span>
+                <span>建立金流沖銷紀錄</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setIsPaymentModalOpen(false)}
-                className="text-slate-400 hover:text-rose-500 text-2xl transition-colors"
+                className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100/80 text-slate-500 hover:text-rose-600 hover:bg-rose-50 text-lg font-bold transition-colors"
               >
                 ×
               </button>
             </div>
 
-            <form onSubmit={handleSavePayment} className="p-6 space-y-6">
-              <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 grid grid-cols-1 md:grid-cols-12 gap-4">
-                <div className="md:col-span-2">
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+            <form onSubmit={handleSavePayment} className="p-5 md:p-6 space-y-6">
+              <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-200/70 grid grid-cols-1 md:grid-cols-12 gap-4">
+                <div className="md:col-span-3 lg:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                     交易日期 *
                   </label>
                   <input
@@ -2767,11 +3283,11 @@ export default function AccountingPage() {
                         payment_date: e.target.value,
                       })
                     }
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-blue-500"
+                    className="w-full h-11 px-3.5 bg-white border border-slate-200/90 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                   />
                 </div>
-                <div className="md:col-span-3">
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                <div className="md:col-span-4 lg:col-span-3">
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                     收付方向 *
                   </label>
                   <CustomSelect
@@ -2791,7 +3307,7 @@ export default function AccountingPage() {
                   />
                 </div>
                 <div className="md:col-span-5">
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                     指定對象 *
                   </label>
                   {paymentGlobal.partner_type === "CUSTOMER" ? (
@@ -2828,8 +3344,8 @@ export default function AccountingPage() {
                     />
                   )}
                 </div>
-                <div className="md:col-span-2">
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                <div className="md:col-span-12 lg:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
                     金流備註
                   </label>
                   <input
@@ -2842,20 +3358,20 @@ export default function AccountingPage() {
                       })
                     }
                     placeholder="自訂備註..."
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-blue-500"
+                    className="w-full h-11 px-3.5 bg-white border border-slate-200/90 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                   />
                 </div>
               </div>
 
               <div>
                 <div className="flex justify-between items-center mb-3">
-                  <h4 className="text-xs font-black text-slate-600 uppercase tracking-wider">
+                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                     1. 輸入收付款金額 (可單選或組合多種方式，自動匯總為沖銷水庫)
                   </h4>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-sm space-y-3">
-                    <div className="flex items-center gap-2 text-emerald-700 font-black text-sm">
+                  <div className="p-4 rounded-2xl border border-slate-200/80 bg-white shadow-2xs space-y-3">
+                    <div className="flex items-center gap-2 text-emerald-700 font-bold text-sm">
                       <Banknote size={18} /> 現金金額
                     </div>
                     <div className="relative">
@@ -2869,13 +3385,13 @@ export default function AccountingPage() {
                         placeholder="0"
                         value={cashAmount}
                         onChange={(e) => setCashAmount(e.target.value)}
-                        className="w-full pl-8 pr-4 py-2.5 border border-slate-300 rounded-xl text-lg font-mono font-black text-slate-800 outline-none focus:border-emerald-500"
+                        className="w-full h-11 pl-8 pr-4 border border-slate-200/90 rounded-xl text-lg font-mono font-extrabold text-slate-800 outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10"
                       />
                     </div>
                   </div>
 
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-sm space-y-3">
-                    <div className="flex items-center gap-2 text-blue-700 font-black text-sm">
+                  <div className="p-4 rounded-2xl border border-slate-200/80 bg-white shadow-2xs space-y-3">
+                    <div className="flex items-center gap-2 text-blue-700 font-bold text-sm">
                       <ArrowRightLeft size={18} /> 銀行轉帳金額
                     </div>
                     <div className="relative">
@@ -2889,13 +3405,13 @@ export default function AccountingPage() {
                         placeholder="0"
                         value={transferAmount}
                         onChange={(e) => setTransferAmount(e.target.value)}
-                        className="w-full pl-8 pr-4 py-2.5 border border-slate-300 rounded-xl text-lg font-mono font-black text-slate-800 outline-none focus:border-blue-500"
+                        className="w-full h-11 pl-8 pr-4 border border-slate-200/90 rounded-xl text-lg font-mono font-extrabold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                       />
                     </div>
                   </div>
 
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-sm space-y-3">
-                    <div className="flex items-center gap-2 text-amber-700 font-black text-sm">
+                  <div className="p-4 rounded-2xl border border-slate-200/80 bg-white shadow-2xs space-y-3">
+                    <div className="flex items-center gap-2 text-amber-800 font-bold text-sm">
                       <CreditCard size={18} /> 支票金額與資訊
                     </div>
                     <div className="relative">
@@ -2911,7 +3427,7 @@ export default function AccountingPage() {
                         onChange={(e) =>
                           setCheckData({ ...checkData, amount: e.target.value })
                         }
-                        className="w-full pl-8 pr-4 py-2.5 border border-slate-300 rounded-xl text-lg font-mono font-black text-slate-800 outline-none focus:border-amber-500"
+                        className="w-full h-11 pl-8 pr-4 border border-slate-200/90 rounded-xl text-lg font-mono font-extrabold text-slate-800 outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10"
                       />
                     </div>
 
@@ -2932,7 +3448,7 @@ export default function AccountingPage() {
                               })
                             }
                             placeholder="支票號碼"
-                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
+                            className="w-full px-2.5 py-1.5 border border-slate-200/90 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
                           />
                         </div>
                         <div>
@@ -2949,7 +3465,7 @@ export default function AccountingPage() {
                                 received_date: e.target.value,
                               })
                             }
-                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
+                            className="w-full px-2.5 py-1.5 border border-slate-200/90 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
                           />
                         </div>
                         <div>
@@ -2966,7 +3482,7 @@ export default function AccountingPage() {
                                 due_date: e.target.value,
                               })
                             }
-                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
+                            className="w-full px-2.5 py-1.5 border border-slate-200/90 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
                           />
                         </div>
                         <div>
@@ -2982,7 +3498,7 @@ export default function AccountingPage() {
                                 cleared_date: e.target.value,
                               })
                             }
-                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
+                            className="w-full px-2.5 py-1.5 border border-slate-200/90 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
                           />
                         </div>
                         <div className="col-span-2">
@@ -3000,7 +3516,7 @@ export default function AccountingPage() {
                               })
                             }
                             placeholder="例如: 玉山銀行"
-                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
+                            className="w-full px-2.5 py-1.5 border border-slate-200/90 rounded-lg text-xs font-bold outline-none focus:border-amber-500"
                           />
                         </div>
                       </div>
@@ -3009,35 +3525,35 @@ export default function AccountingPage() {
                 </div>
               </div>
 
-              <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-4">
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-slate-200 pb-3">
+              <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-200/70 space-y-4">
+                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-slate-200/70 pb-3">
                   <div>
-                    <h4 className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                    <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                       2. 點選要沖銷的單據 (依勾選先後順序自動從總額水庫扣抵)
                     </h4>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-4 bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm text-xs font-bold">
+                  <div className="flex flex-wrap items-center gap-3 md:gap-4 bg-white px-4 py-2 rounded-full border border-slate-200/80 shadow-2xs text-xs font-bold">
                     <div>
                       <span className="text-slate-400 mr-1.5">收付總水庫:</span>
-                      <span className="font-mono font-black text-slate-800 text-sm">
+                      <span className="font-mono font-extrabold text-slate-900 text-sm">
                         ${formatMoney(poolSummary.totalPool)}
                       </span>
                     </div>
-                    <div className="text-slate-300">|</div>
+                    <span className="text-slate-200">|</span>
                     <div>
                       <span className="text-slate-400 mr-1.5">已分配沖銷:</span>
-                      <span className="font-mono font-black text-blue-600 text-sm">
+                      <span className="font-mono font-extrabold text-blue-600 text-sm">
                         ${formatMoney(poolSummary.totalAllocated)}
                       </span>
                     </div>
-                    <div className="text-slate-300">|</div>
+                    <span className="text-slate-200">|</span>
                     <div>
                       <span className="text-slate-400 mr-1.5">
                         水庫剩餘可抵:
                       </span>
                       <span
-                        className={`font-mono font-black text-sm ${
+                        className={`font-mono font-extrabold text-sm ${
                           poolSummary.remainingPool > 0
                             ? "text-emerald-600"
                             : "text-slate-500"
@@ -3074,12 +3590,12 @@ export default function AccountingPage() {
                         <div
                           key={note.id}
                           onClick={() => handleToggleSelectNote(note.id)}
-                          className={`flex items-center justify-between p-3.5 rounded-xl border transition-all cursor-pointer ${
+                          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border transition-all cursor-pointer ${
                             isSelected
                               ? allocated > 0
-                                ? "bg-blue-50/70 border-blue-400 shadow-sm"
+                                ? "bg-blue-50/70 border-blue-300 shadow-2xs"
                                 : "bg-amber-50/50 border-amber-300"
-                              : "bg-white border-slate-200 hover:border-blue-300"
+                              : "bg-white border-slate-200/80 hover:border-slate-300"
                           }`}
                         >
                           <div className="flex items-center gap-3">
@@ -3095,22 +3611,22 @@ export default function AccountingPage() {
                               />
                             )}
                             {isSelected && allocInfo && (
-                              <span className="px-2 py-0.5 bg-blue-600 text-white font-mono text-[11px] font-black rounded-md">
+                              <span className="px-2.5 py-0.5 bg-blue-600 text-white font-mono text-[11px] font-bold rounded-full">
                                 #{allocInfo.orderIndex}
                               </span>
                             )}
                             <div>
-                              <div className="text-sm font-black text-slate-800 font-mono">
+                              <div className="text-sm font-extrabold text-slate-900 font-mono">
                                 {note.display_number}
                               </div>
-                              <div className="text-[11px] font-bold text-slate-400">
+                              <div className="text-[11px] font-semibold text-slate-400">
                                 單據日期: {note.display_date} | 單據總額: $
                                 {formatMoney(note.grand_total)}
                               </div>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-6 text-right">
+                          <div className="flex items-center justify-between sm:justify-end gap-4 md:gap-6 text-right">
                             <div>
                               <div className="text-[10px] font-bold text-slate-400">
                                 原未結清欠款
@@ -3126,7 +3642,7 @@ export default function AccountingPage() {
                                   <div className="text-[10px] font-bold text-blue-600">
                                     本次沖銷扣除
                                   </div>
-                                  <div className="font-mono font-black text-blue-600 text-sm">
+                                  <div className="font-mono font-extrabold text-blue-600 text-sm">
                                     -${formatMoney(allocated)}
                                   </div>
                                 </div>
@@ -3135,7 +3651,7 @@ export default function AccountingPage() {
                                     沖銷後剩餘欠款
                                   </div>
                                   <div
-                                    className={`font-mono font-black text-sm ${
+                                    className={`font-mono font-extrabold text-sm ${
                                       remainUnpaid === 0
                                         ? "text-emerald-600"
                                         : "text-amber-600"
@@ -3169,17 +3685,17 @@ export default function AccountingPage() {
                   {formatMoney(poolSummary.tAmt)} | 支票: $
                   {formatMoney(poolSummary.chkAmt)}
                 </div>
-                <div className="flex gap-3">
+                <div className="flex gap-2.5">
                   <button
                     type="button"
                     onClick={() => setIsPaymentModalOpen(false)}
-                    className="px-6 py-2.5 text-slate-600 bg-slate-100 hover:bg-slate-200 text-sm font-bold rounded-xl transition-colors"
+                    className="px-5 py-2.5 text-slate-600 bg-slate-100/90 hover:bg-slate-200/80 text-xs md:text-sm font-bold rounded-full transition-colors"
                   >
                     取消
                   </button>
                   <button
                     type="submit"
-                    className="px-8 py-2.5 text-white bg-[#007AFF] hover:bg-[#0056b3] text-sm font-bold rounded-xl shadow-sm transition-all"
+                    className="px-7 py-2.5 text-white bg-blue-600 hover:bg-blue-700 text-xs md:text-sm font-bold rounded-full shadow-2xs transition-all active:scale-95"
                   >
                     確認建立金流與沖銷
                   </button>

@@ -1113,6 +1113,25 @@ export default function AccountingPage() {
   const [isPrintAllSummary, setIsPrintAllSummary] = useState(false);
   const [checkClearDates, setCheckClearDates] = useState({});
 
+  const initialApMovementModal = {
+    isOpen: false,
+    providerId: "",
+    providerName: "",
+    items: [],
+    selectedMaterialId: "",
+    selectedBatchId: "",
+    movementType: "RETURN",
+    disposalType: "",
+    returnQty: "",
+    returnAmount: "",
+    detail: "",
+    isSubmitting: false,
+  };
+  const [apMovementModal, setApMovementModal] = useState(
+    initialApMovementModal,
+  );
+  const [batches, setBatches] = useState([]);
+
   const initialGoodsMovementModal = {
     isOpen: false,
     deliveryNoteId: null,
@@ -1273,6 +1292,17 @@ export default function AccountingPage() {
       onConfirm,
     });
   const closeDialog = () => setDialog((prev) => ({ ...prev, isOpen: false }));
+
+  const fetchBatches = async () => {
+    try {
+      const res = await fetchWithAuth("/api/batches");
+      if (res.ok) {
+        setBatches(extractArrayData(await res.json()));
+      }
+    } catch (e) {
+      console.error("無法載入批號庫存", e);
+    }
+  };
 
   const fetchBaseData = async () => {
     try {
@@ -1463,7 +1493,108 @@ export default function AccountingPage() {
 
   useEffect(() => {
     fetchBaseData();
+    fetchBatches();
   }, []);
+
+  const availableApBatches = useMemo(() => {
+    const list = extractArrayData(batches);
+    if (!apMovementModal.selectedMaterialId) return list;
+    return list.filter(
+      (b) => String(b.material) === String(apMovementModal.selectedMaterialId),
+    );
+  }, [batches, apMovementModal.selectedMaterialId]);
+
+  const handleOpenApMovementModal = (apRow) => {
+    const items = Array.isArray(apRow.items) ? apRow.items : [];
+    const defaultMatId =
+      items.length > 0 && items[0].material_id
+        ? String(items[0].material_id)
+        : "";
+    const matchedBatch = batches.find(
+      (b) => !defaultMatId || String(b.material) === defaultMatId,
+    );
+
+    setApMovementModal({
+      isOpen: true,
+      providerId: apRow.provider_id,
+      providerName: apRow.provider_name || "",
+      items,
+      selectedMaterialId: defaultMatId,
+      selectedBatchId: matchedBatch ? String(matchedBatch.id) : "",
+      movementType: "RETURN",
+      disposalType: "",
+      returnQty: "",
+      returnAmount: "",
+      detail: "",
+      isSubmitting: false,
+    });
+  };
+
+  const handleSaveApMovement = async (e) => {
+    e.preventDefault();
+    const {
+      selectedBatchId,
+      movementType,
+      disposalType,
+      returnQty,
+      returnAmount,
+      detail,
+    } = apMovementModal;
+
+    if (!selectedBatchId) {
+      showAlert("提示", "請選擇要扣庫的批號", "warning");
+      return;
+    }
+
+    const parsedQty =
+      returnQty !== "" && returnQty !== null ? parseFloat(returnQty) : 0;
+    const parsedAmt =
+      returnAmount !== "" && returnAmount !== null
+        ? parseFloat(returnAmount)
+        : 0;
+
+    if (Number.isNaN(parsedQty) || parsedQty < 0) {
+      showAlert("提示", "請輸入有效的貨量（不可小於 0）", "warning");
+      return;
+    }
+    if (movementType === "RETURN" && parsedQty <= 0) {
+      showAlert("提示", "退貨異動必須輸入大於 0 的退回貨量", "warning");
+      return;
+    }
+    if (Number.isNaN(parsedAmt) || parsedAmt < 0) {
+      showAlert("提示", "請輸入有效的金額（不可小於 0）", "warning");
+      return;
+    }
+
+    setApMovementModal((prev) => ({ ...prev, isSubmitting: true }));
+
+    try {
+      const res = await fetchWithAuth("/api/accounting_report/ap_movement", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          batch_id: parseInt(selectedBatchId, 10),
+          movement_type: movementType,
+          disposal_type: disposalType || null,
+          return_qty: parsedQty,
+          return_amount: parsedAmt,
+          detail: detail.trim(),
+        }),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(
+          errJson.error || errJson.message || "應付貨款異動處理失敗",
+        );
+      }
+      setApMovementModal(initialApMovementModal);
+      showAlert("成功", "已完成應付異動並扣除批號庫存", "success");
+      await Promise.all([fetchReports(), fetchBatches()]);
+    } catch (err) {
+      setApMovementModal((prev) => ({ ...prev, isSubmitting: false }));
+      showAlert("錯誤", err.message, "error");
+    }
+  };
 
   useEffect(() => {
     if (activeTab === "REPORTS") fetchReports();
@@ -2308,24 +2439,25 @@ export default function AccountingPage() {
             </div>
           </div>
         ) : reportSubTab === "AP" ? (
-          /* 🌟 應付貨款：僅顯示材料供應商應付總額 */
+          /* 🌟 應付貨款：顯示材料供應商應付總額與退折讓操作 */
           <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
             <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left border-collapse min-w-[600px]">
+              <table className="w-full text-left border-collapse min-w-[680px]">
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
-                    <th className="py-4 px-6 w-[40%]">廠商名稱</th>
+                    <th className="py-4 px-6 w-[35%]">廠商名稱</th>
                     <th className="py-4 px-6 text-right">入庫明細筆數</th>
                     <th className="py-4 px-6 text-right text-emerald-700">
                       應付貨款總額
                     </th>
+                    <th className="py-4 px-6 text-center w-[150px]">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {isLoading ? (
                     <tr>
                       <td
-                        colSpan="3"
+                        colSpan="4"
                         className="p-16 text-center text-slate-400 font-bold"
                       >
                         資料載入中...
@@ -2334,7 +2466,7 @@ export default function AccountingPage() {
                   ) : apData.length === 0 ? (
                     <tr>
                       <td
-                        colSpan="3"
+                        colSpan="4"
                         className="p-16 text-center text-slate-400 font-bold"
                       >
                         此區間無應付紀錄
@@ -2354,6 +2486,16 @@ export default function AccountingPage() {
                         </td>
                         <td className="py-4 px-6 text-right font-mono font-extrabold text-emerald-700 text-base md:text-lg">
                           ${formatMoney(row.grand_total)}
+                        </td>
+                        <td className="py-4 px-6 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenApMovementModal(row)}
+                            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-full text-xs font-bold shadow-2xs transition-all inline-flex items-center gap-1.5 active:scale-95 whitespace-nowrap"
+                          >
+                            <RefreshCw size={13} strokeWidth={2.4} /> 退貨 /
+                            折讓
+                          </button>
                         </td>
                       </tr>
                     ))
@@ -2664,6 +2806,270 @@ export default function AccountingPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+        {/* 🌟 應付貨款退貨 / 折讓 Modal */}
+        {apMovementModal.isOpen && (
+          <div className="fixed inset-0 z-[80] bg-slate-900/45 backdrop-blur-sm flex justify-center items-center p-4 animate-in fade-in duration-150">
+            <div className="bg-white rounded-[28px] shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200/80 animate-in zoom-in-95 duration-150">
+              <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70 shrink-0">
+                <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                    <RefreshCw size={16} strokeWidth={2.4} />
+                  </span>
+                  <span>應付貨款退貨 / 折讓</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setApMovementModal(initialApMovementModal)}
+                  className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100/80 text-slate-500 hover:text-slate-800 hover:bg-slate-200/80 text-lg font-bold transition-colors"
+                >
+                  ×
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleSaveApMovement}
+                className="p-5 md:p-6 space-y-5 overflow-y-auto custom-scrollbar"
+              >
+                <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      供應商
+                    </span>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5">
+                      {apMovementModal.providerName || "-"}
+                    </div>
+                  </div>
+                  <span className="text-xs font-semibold text-slate-500">
+                    送出後將自動扣除所選批號庫存
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">
+                      異動類型 *
+                    </label>
+                    <div className="flex gap-4 pt-1">
+                      <label className="flex items-center gap-2 cursor-pointer font-bold text-sm text-slate-800">
+                        <input
+                          type="radio"
+                          name="apMovementType"
+                          value="RETURN"
+                          checked={apMovementModal.movementType === "RETURN"}
+                          onChange={(e) =>
+                            setApMovementModal({
+                              ...apMovementModal,
+                              movementType: e.target.value,
+                            })
+                          }
+                          className="w-4 h-4 text-blue-600 focus:ring-blue-500"
+                        />
+                        退貨
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer font-bold text-sm text-slate-800">
+                        <input
+                          type="radio"
+                          name="apMovementType"
+                          value="ALLOWANCE"
+                          checked={apMovementModal.movementType === "ALLOWANCE"}
+                          onChange={(e) =>
+                            setApMovementModal({
+                              ...apMovementModal,
+                              movementType: e.target.value,
+                            })
+                          }
+                          className="w-4 h-4 text-blue-600 focus:ring-blue-500"
+                        />
+                        折讓
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
+                      批號處置狀態
+                    </label>
+                    <CustomSelect
+                      options={[
+                        { label: "不變更處置狀態", value: "" },
+                        { label: "無", value: "NONE" },
+                        { label: "報廢", value: "SCRAP" },
+                        { label: "歸零", value: "ZERO" },
+                        { label: "停用", value: "DISABLE" },
+                      ]}
+                      value={apMovementModal.disposalType}
+                      onChange={(val) =>
+                        setApMovementModal({
+                          ...apMovementModal,
+                          disposalType: val,
+                        })
+                      }
+                      placeholder="選擇處置狀態..."
+                    />
+                  </div>
+                </div>
+
+                {apMovementModal.items.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
+                      篩選入庫物料
+                    </label>
+                    <CustomSelect
+                      searchable
+                      searchPlaceholder="搜尋物料名稱..."
+                      options={[
+                        { label: "全部物料批號", value: "", name: "" },
+                        ...Array.from(
+                          new Map(
+                            apMovementModal.items
+                              .filter((it) => it.material_id)
+                              .map((it) => [
+                                String(it.material_id),
+                                {
+                                  value: String(it.material_id),
+                                  label:
+                                    it.material_name ||
+                                    `物料 #${it.material_id}`,
+                                  name: it.material_name || "",
+                                },
+                              ]),
+                          ).values(),
+                        ),
+                      ]}
+                      value={apMovementModal.selectedMaterialId}
+                      onChange={(val) => {
+                        const nextBatch = batches.find(
+                          (b) => !val || String(b.material) === String(val),
+                        );
+                        setApMovementModal({
+                          ...apMovementModal,
+                          selectedMaterialId: val,
+                          selectedBatchId: nextBatch
+                            ? String(nextBatch.id)
+                            : "",
+                        });
+                      }}
+                      placeholder="選擇物料..."
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
+                    選擇批號 *
+                  </label>
+                  <CustomSelect
+                    searchable
+                    searchPlaceholder="搜尋批號或物料..."
+                    options={availableApBatches.map((b) => ({
+                      value: String(b.id),
+                      code: b.batch_number || "",
+                      name: b.material_name || "",
+                      label: `${b.batch_number}（${b.material_name || ""}｜剩餘 ${formatMoney(b.remaining_qty)} ${b.unit || "KG"}）`,
+                    }))}
+                    value={apMovementModal.selectedBatchId}
+                    onChange={(val) =>
+                      setApMovementModal({
+                        ...apMovementModal,
+                        selectedBatchId: val,
+                      })
+                    }
+                    placeholder="請選擇批號..."
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50/70 p-4 rounded-2xl border border-slate-200/70">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                      {apMovementModal.movementType === "RETURN"
+                        ? "退回貨量 *"
+                        : "退回貨量"}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      required={apMovementModal.movementType === "RETURN"}
+                      value={apMovementModal.returnQty}
+                      onChange={(e) =>
+                        setApMovementModal({
+                          ...apMovementModal,
+                          returnQty: e.target.value,
+                        })
+                      }
+                      placeholder="0"
+                      className="w-full h-11 px-3.5 bg-white border border-slate-200/90 rounded-xl text-sm font-mono font-extrabold text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                      {apMovementModal.movementType === "ALLOWANCE"
+                        ? "折讓金額 *"
+                        : "退貨金額"}
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">
+                        $
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={apMovementModal.returnAmount}
+                        onChange={(e) =>
+                          setApMovementModal({
+                            ...apMovementModal,
+                            returnAmount: e.target.value,
+                          })
+                        }
+                        placeholder="0"
+                        className="w-full h-11 pl-8 pr-3.5 bg-white border border-slate-200/90 rounded-xl text-sm font-mono font-extrabold text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
+                    異動原因 / 備註
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={apMovementModal.detail}
+                    onChange={(e) =>
+                      setApMovementModal({
+                        ...apMovementModal,
+                        detail: e.target.value,
+                      })
+                    }
+                    placeholder="請輸入退貨或折讓原因..."
+                    className="w-full px-4 py-2.5 border border-slate-200/90 rounded-2xl text-sm font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 resize-none"
+                  />
+                </div>
+
+                <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-100 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setApMovementModal(initialApMovementModal)}
+                    className="px-5 py-2.5 text-slate-600 bg-slate-100/90 hover:bg-slate-200/80 text-xs md:text-sm font-bold rounded-full transition-colors"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={apMovementModal.isSubmitting}
+                    className="px-6 py-2.5 text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-xs md:text-sm font-bold rounded-full shadow-2xs transition-all active:scale-95"
+                  >
+                    {apMovementModal.isSubmitting
+                      ? "處理中..."
+                      : "確認送出並扣庫"}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}

@@ -1075,12 +1075,8 @@ const DeliveryNotePage = () => {
                                 }`}
                               >
                                 {note.return_type === "RETURN"
-                                  ? "[退貨]"
-                                  : "[折讓]"}
-                                {" $"}
-                                {formatDisplayNum(note.return_amount)}
-                                {" 共 "}
-                                {formatDisplayNum(note.return_qty)} {note.unit}
+                                  ? "退貨"
+                                  : "折讓"}
                               </span>
                             ) : (
                               <span className="px-2.5 py-1 bg-slate-100 text-slate-400 rounded-xl text-xs font-medium inline-block">

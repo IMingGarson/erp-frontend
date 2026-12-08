@@ -968,6 +968,8 @@ export default function AccountingPage() {
   const [arStatusFilter, setArStatusFilter] = useState("");
   const [expandedArCustomers, setExpandedArCustomers] = useState(new Set());
 
+  const [returnsStatusFilter, setReturnsStatusFilter] = useState("");
+
   const [printCustomerData, setPrintCustomerData] = useState(null);
   const [isPrintAllSummary, setIsPrintAllSummary] = useState(false);
   const [checkClearDates, setCheckClearDates] = useState({});
@@ -996,10 +998,38 @@ export default function AccountingPage() {
   const filteredDeliveryNotes = useMemo(() => {
     const list = extractArrayData(allDeliveryNotes);
     return list.filter((dn) => {
-      if (!dn.note_date) return true;
-      return dn.note_date >= startDate && dn.note_date <= endDate;
+      if (
+        dn.note_date &&
+        !(dn.note_date >= startDate && dn.note_date <= endDate)
+      ) {
+        return false;
+      }
+      if (
+        arCustomerCode &&
+        String(dn.customer_info?.code || "") !== String(arCustomerCode)
+      ) {
+        return false;
+      }
+      const hasMovement = Boolean(dn.return_type);
+      const isSettled = Boolean(dn.is_fully_paid);
+      if (returnsStatusFilter === "SETTLED_NO_MOVEMENT") {
+        return isSettled && !hasMovement;
+      }
+      if (returnsStatusFilter === "UNSETTLED_NO_MOVEMENT") {
+        return !isSettled && !hasMovement;
+      }
+      if (returnsStatusFilter === "HAS_MOVEMENT") {
+        return hasMovement;
+      }
+      return true;
     });
-  }, [allDeliveryNotes, startDate, endDate]);
+  }, [
+    allDeliveryNotes,
+    startDate,
+    endDate,
+    arCustomerCode,
+    returnsStatusFilter,
+  ]);
 
   const [arData, setArData] = useState([]);
   const [apData, setApData] = useState([]);
@@ -1007,6 +1037,14 @@ export default function AccountingPage() {
   const [miscRecords, setMiscRecords] = useState([]);
   const [payments, setPayments] = useState([]);
   const [pendingChecks, setPendingChecks] = useState([]);
+
+  const filteredDebtData = useMemo(() => {
+    const list = extractArrayData(debtData);
+    if (!arCustomerCode) return list;
+    return list.filter(
+      (row) => String(row.customer_code || "") === String(arCustomerCode),
+    );
+  }, [debtData, arCustomerCode]);
 
   const [customers, setCustomers] = useState([]);
   const [providers, setProviders] = useState([]);
@@ -1775,14 +1813,14 @@ export default function AccountingPage() {
               onClick={() => setReportSubTab("RETURNS")}
             />
             <SubTabButton
-              label="應付貨款 (廠商對帳)"
-              isActive={reportSubTab === "AP"}
-              onClick={() => setReportSubTab("AP")}
-            />
-            <SubTabButton
               label="客戶累積欠款總覽"
               isActive={reportSubTab === "DEBT"}
               onClick={() => setReportSubTab("DEBT")}
+            />
+            <SubTabButton
+              label="應付貨款 (廠商對帳)"
+              isActive={reportSubTab === "AP"}
+              onClick={() => setReportSubTab("AP")}
             />
           </div>
         </div>
@@ -1790,40 +1828,60 @@ export default function AccountingPage() {
         {/* 🌟 第二層：日期區間與對應篩選器 (垂直堆疊在 SubTabs 下方) */}
         <div className="bg-white rounded-[24px] border border-slate-200/80 shadow-2xs p-4 md:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 w-full lg:w-auto">
+            {(reportSubTab === "AR" ||
+              reportSubTab === "RETURNS" ||
+              reportSubTab === "DEBT") && (
+              <div className="w-full sm:w-72 shrink-0">
+                <CustomSelect
+                  searchable
+                  searchPlaceholder="搜尋客戶名稱或代號"
+                  options={[
+                    { label: "所有客戶", value: "", name: "", code: "" },
+                    ...customers.map((c) => ({
+                      label: `[${c.code}] ${c.name}`,
+                      value: c.code,
+                      name: c.name,
+                      code: c.code,
+                    })),
+                  ]}
+                  value={arCustomerCode}
+                  onChange={(val) => setArCustomerCode(val)}
+                  placeholder="篩選客戶"
+                />
+              </div>
+            )}
             {reportSubTab === "AR" && (
-              <>
-                <div className="w-full sm:w-72 shrink-0">
-                  <CustomSelect
-                    searchable
-                    searchPlaceholder="搜尋客戶名稱或代號"
-                    options={[
-                      { label: "所有客戶", value: "", name: "", code: "" },
-                      ...customers.map((c) => ({
-                        label: `[${c.code}] ${c.name}`,
-                        value: c.code,
-                        name: c.name,
-                        code: c.code,
-                      })),
-                    ]}
-                    value={arCustomerCode}
-                    onChange={(val) => setArCustomerCode(val)}
-                    placeholder="篩選客戶"
-                  />
-                </div>
-                <div className="w-full sm:w-44 shrink-0">
-                  <CustomSelect
-                    options={[
-                      { label: "全部付款狀態", value: "" },
-                      { label: "未付款", value: "UNPAID" },
-                      { label: "仍欠款 (部分)", value: "PARTIAL" },
-                      { label: "已付款", value: "PAID" },
-                    ]}
-                    value={arStatusFilter}
-                    onChange={(val) => setArStatusFilter(val)}
-                    placeholder="付款狀態..."
-                  />
-                </div>
-              </>
+              <div className="w-full sm:w-44 shrink-0">
+                <CustomSelect
+                  options={[
+                    { label: "全部付款狀態", value: "" },
+                    { label: "未付款", value: "UNPAID" },
+                    { label: "仍欠款 (部分)", value: "PARTIAL" },
+                    { label: "已付款", value: "PAID" },
+                  ]}
+                  value={arStatusFilter}
+                  onChange={(val) => setArStatusFilter(val)}
+                  placeholder="付款狀態..."
+                />
+              </div>
+            )}
+            {reportSubTab === "RETURNS" && (
+              <div className="w-full sm:w-56 shrink-0">
+                <CustomSelect
+                  options={[
+                    { label: "全部單據狀態", value: "" },
+                    { label: "已結清且無異動", value: "SETTLED_NO_MOVEMENT" },
+                    {
+                      label: "未結清且無異動",
+                      value: "UNSETTLED_NO_MOVEMENT",
+                    },
+                    { label: "有退折讓異動", value: "HAS_MOVEMENT" },
+                  ]}
+                  value={returnsStatusFilter}
+                  onChange={(val) => setReturnsStatusFilter(val)}
+                  placeholder="單據狀態..."
+                />
+              </div>
             )}
           </div>
 
@@ -1847,126 +1905,265 @@ export default function AccountingPage() {
         {/* 🌟 根據 SubTab 渲染對應的畫面表格 */}
         {reportSubTab === "RETURNS" ? (
           <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/60 flex flex-wrap justify-between items-center gap-2">
+            <div className="px-5 md:px-7 py-4 md:py-5 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
               <div>
-                <h3 className="text-sm font-extrabold text-slate-900 tracking-tight">
+                <h3 className="text-base md:text-lg font-extrabold text-slate-900 tracking-tight">
                   退貨與折讓紀錄
                 </h3>
                 <p className="text-xs text-slate-500 font-medium mt-0.5">
-                  顯示目前區間內所有銷貨單的貨品異動狀態
+                  檢視區間內銷貨單的異動原因與沖銷狀態
                 </p>
               </div>
-              <span className="px-3 py-1 bg-blue-50/90 text-blue-700 rounded-full text-xs font-mono font-bold border border-blue-200/70">
+              <span className="px-3.5 py-1.5 bg-blue-50/90 text-blue-700 rounded-full text-xs font-mono font-bold border border-blue-200/70 self-start sm:self-auto">
                 共 {filteredDeliveryNotes.length} 筆單據
               </span>
             </div>
-            <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left border-collapse min-w-[920px]">
-                <thead>
-                  <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
-                    <th className="py-3.5 px-5">銷貨單號</th>
-                    <th className="py-3.5 px-5">客戶名稱</th>
-                    <th className="py-3.5 px-5">產品與規格</th>
-                    <th className="py-3.5 px-5 text-right">出貨數量</th>
-                    <th className="py-3.5 px-5 text-center">異動類型</th>
-                    <th className="py-3.5 px-5">異動品項</th>
-                    <th className="py-3.5 px-5">退貨細節</th>
-                    <th className="py-3.5 px-5 text-center">異動日期</th>
-                    <th className="py-3.5 px-5 text-center">操作</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {isLoading ? (
-                    <tr>
-                      <td
-                        colSpan="9"
-                        className="p-16 text-center text-slate-400 font-bold"
+
+            <div className="p-4 md:p-6 lg:p-7">
+              {isLoading ? (
+                <div className="py-16 text-center text-slate-400 font-bold text-sm">
+                  資料載入中...
+                </div>
+              ) : filteredDeliveryNotes.length === 0 ? (
+                <div className="py-16 text-center text-slate-400 font-bold text-sm">
+                  此時間區間無任何銷貨單異動紀錄
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {filteredDeliveryNotes.map((dn) => {
+                    const custName = dn.customer_info?.name || "-";
+                    const custCode = dn.customer_info?.code || "";
+                    const prodName =
+                      dn.production_order_detail?.product_profile?.name || "-";
+                    const paidAmt = parseFloat(dn.paid_amount || 0);
+                    const unpaidAmt =
+                      dn.unpaid_amount !== undefined &&
+                      dn.unpaid_amount !== null
+                        ? parseFloat(dn.unpaid_amount)
+                        : Math.max(
+                            parseFloat(dn.grand_total || 0) - paidAmt,
+                            0,
+                          );
+                    const hasMovement = Boolean(dn.return_type);
+                    const isSettled = Boolean(dn.is_fully_paid);
+                    const isWrittenOff =
+                      paidAmt > 0 ||
+                      isSettled ||
+                      dn.payment_status === "PAID" ||
+                      dn.payment_status === "PARTIAL";
+
+                    const writeOffLabel = isSettled
+                      ? "已全額沖銷"
+                      : isWrittenOff
+                        ? "已部分沖銷"
+                        : "尚未沖銷";
+
+                    const writeOffBadgeClass = isSettled
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                      : isWrittenOff
+                        ? "bg-blue-50 text-blue-700 border-blue-200/80"
+                        : "bg-slate-100 text-slate-600 border-slate-200/80";
+
+                    const movementBadgeClass = !hasMovement
+                      ? "bg-slate-100 text-slate-500 border-slate-200/80"
+                      : dn.return_type === "RETURN"
+                        ? "bg-amber-50 text-amber-800 border-amber-200/80"
+                        : "bg-rose-50 text-rose-700 border-rose-200/80";
+
+                    const movementLabel = !hasMovement
+                      ? "無異動"
+                      : dn.return_type === "RETURN"
+                        ? "退貨異動"
+                        : "銷貨折讓";
+
+                    const cardHighlightClass = hasMovement
+                      ? "bg-rose-50/45 border-rose-200/85 hover:border-rose-300"
+                      : !isSettled
+                        ? "bg-amber-50/45 border-amber-200/85 hover:border-amber-300"
+                        : "bg-white border-slate-200/85 hover:border-slate-300";
+
+                    return (
+                      <div
+                        key={dn.id}
+                        className={`rounded-3xl border hover:shadow-[0_6px_24px_-10px_rgba(15,23,42,0.08)] transition-all p-5 md:p-6 ${cardHighlightClass}`}
                       >
-                        資料載入中...
-                      </td>
-                    </tr>
-                  ) : filteredDeliveryNotes.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan="9"
-                        className="p-16 text-center text-slate-400 font-bold"
-                      >
-                        此時間區間無任何銷貨單異動紀錄
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredDeliveryNotes.map((dn) => {
-                      const custName = dn.customer_info?.name || "-";
-                      return (
-                        <tr
-                          key={dn.id}
-                          className="hover:bg-blue-50/30 transition-colors group"
-                        >
-                          <td className="py-4 px-5 font-mono font-bold text-slate-900">
-                            {dn.note_number}
-                          </td>
-                          <td className="py-4 px-5 font-bold text-slate-800">
-                            {custName}
-                          </td>
-                          <td className="py-4 px-5 text-slate-600 font-medium">
-                            {dn.production_order_detail?.product_profile
-                              ?.name || "-"}
-                            {dn.spec && (
-                              <span className="text-xs text-slate-400 ml-1.5 font-normal">
-                                ({dn.spec})
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-4 px-5 text-right font-mono font-bold text-slate-700">
-                            {formatMoney(dn.quantity)}{" "}
-                            <span className="text-xs text-slate-400 font-normal">
-                              {dn.unit}
+                        {/* 卡片頂列：單號、日期、狀態徽章、操作按鈕 */}
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 mb-4 border-b border-slate-100">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="font-mono text-sm md:text-base font-extrabold text-slate-900">
+                              {dn.note_number}
                             </span>
-                          </td>
-                          <td className="py-4 px-5 text-center">
-                            {dn.return_type ? (
-                              <span
-                                className={`px-3 py-1 rounded-full text-xs font-bold border inline-block ${
-                                  dn.return_type === "RETURN"
-                                    ? "bg-amber-50 text-amber-800 border-amber-200/80"
-                                    : "bg-blue-50 text-blue-700 border-blue-200/80"
-                                }`}
-                              >
-                                {dn.return_type === "RETURN" ? "退貨" : "折讓"}
-                              </span>
-                            ) : (
-                              <span className="px-3 py-1 bg-slate-100/90 text-slate-500 rounded-full text-xs font-semibold inline-block">
-                                無異動
+                            {dn.note_date && (
+                              <span className="text-xs font-mono font-semibold text-slate-400">
+                                {dn.note_date}
                               </span>
                             )}
-                          </td>
-                          <td className="py-4 px-5 font-bold text-slate-800">
-                            {formatReturnItemsDisplay(dn.return_items)}
-                          </td>
-                          <td
-                            className="py-4 px-5 text-slate-700 font-medium max-w-[220px] truncate"
-                            title={dn.return_detail || ""}
-                          >
-                            {dn.return_detail || "-"}
-                          </td>
-                          <td className="py-4 px-5 text-center font-mono text-xs font-bold text-slate-600">
-                            {dn.return_date || "-"}
-                          </td>
-                          <td className="py-4 px-5 text-center">
+                            <span
+                              className={`px-3 py-0.5 rounded-full text-xs font-bold border ${movementBadgeClass}`}
+                            >
+                              {movementLabel}
+                            </span>
+                            <span
+                              className={`px-3 py-0.5 rounded-full text-xs font-bold border ${writeOffBadgeClass}`}
+                            >
+                              {writeOffLabel}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-end shrink-0">
                             <button
                               type="button"
                               onClick={() => handleOpenGoodsMovementModal(dn)}
-                              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold shadow-2xs transition-all inline-flex items-center gap-1.5 active:scale-95"
+                              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold shadow-2xs transition-all inline-flex items-center gap-1.5 active:scale-95"
                             >
-                              異動
+                              <RefreshCw size={13} strokeWidth={2.4} />
+                              <span>異動設定</span>
                             </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                          </div>
+                        </div>
+
+                        {/* 卡片內容：三區塊 RWD 網格（PC 3欄 / iPad 2欄） */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
+                          {/* 區塊 1：客戶與出貨資訊 */}
+                          <div className="bg-slate-50/75 rounded-2xl p-4 border border-slate-200/60 space-y-2">
+                            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                              客戶與出貨明細
+                            </div>
+                            <div className="text-sm font-extrabold text-slate-900">
+                              {custName}
+                              {custCode && (
+                                <span className="ml-1.5 font-mono text-xs font-semibold text-slate-400">
+                                  [{custCode}]
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-semibold text-slate-600 leading-relaxed">
+                              {prodName}
+                              {dn.spec && (
+                                <span className="text-slate-400 font-normal ml-1">
+                                  ({dn.spec})
+                                </span>
+                              )}
+                            </div>
+                            <div className="pt-1 text-xs font-mono font-bold text-slate-700">
+                              出貨數量：{formatMoney(dn.quantity)}{" "}
+                              <span className="text-slate-400 font-sans font-medium">
+                                {dn.unit}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 區塊 2：異動原因與明細 */}
+                          <div className="bg-slate-50/75 rounded-2xl p-4 border border-slate-200/60 space-y-2">
+                            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                              異動原因與品項
+                            </div>
+                            {hasMovement ? (
+                              <div className="space-y-1.5 text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-slate-700">
+                                  <span className="text-slate-400 font-semibold">
+                                    異動日期
+                                  </span>
+                                  <span className="font-mono font-bold text-slate-800">
+                                    {dn.return_date || "-"}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-slate-700">
+                                  <span className="text-slate-400 font-semibold">
+                                    異動金額 / 數量
+                                  </span>
+                                  <span className="font-mono font-bold text-rose-600">
+                                    ${formatMoney(dn.return_amount)} ／{" "}
+                                    {formatMoney(dn.return_qty)}{" "}
+                                    {dn.unit || "KG"}
+                                  </span>
+                                </div>
+                                <div className="text-slate-700 leading-relaxed">
+                                  <span className="text-slate-400 font-semibold mr-1">
+                                    異動品項：
+                                  </span>
+                                  <span className="font-bold text-slate-900">
+                                    {formatReturnItemsDisplay(dn.return_items)}
+                                  </span>
+                                </div>
+                                <div className="text-slate-700 leading-relaxed">
+                                  <span className="text-slate-400 font-semibold mr-1">
+                                    異動原因：
+                                  </span>
+                                  <span className="font-semibold text-rose-700">
+                                    {dn.return_detail || "-"}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="py-4 text-xs font-medium text-slate-400">
+                                此單據目前無退貨或折讓異動
+                              </div>
+                            )}
+                          </div>
+
+                          {/* 區塊 3：單據沖銷狀態 */}
+                          <div className="bg-slate-50/75 rounded-2xl p-4 border border-slate-200/60 space-y-2 md:col-span-2 lg:col-span-1">
+                            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                              單據沖銷狀態
+                            </div>
+                            <div className="space-y-1.5 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-400 font-semibold">
+                                  沖銷進度
+                                </span>
+                                <span
+                                  className={`font-bold ${
+                                    isSettled
+                                      ? "text-emerald-600"
+                                      : isWrittenOff
+                                        ? "text-blue-600"
+                                        : "text-slate-500"
+                                  }`}
+                                >
+                                  {isWrittenOff
+                                    ? `${writeOffLabel}（已沖銷 $${formatMoney(paidAmt)}）`
+                                    : "尚未執行沖銷"}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 font-mono">
+                                <span className="font-sans text-slate-400 font-semibold">
+                                  單據總額
+                                </span>
+                                <span className="font-bold text-slate-800">
+                                  ${formatMoney(dn.grand_total)}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 font-mono">
+                                <span className="font-sans text-slate-400 font-semibold">
+                                  已沖銷金額
+                                </span>
+                                <span className="font-bold text-emerald-600">
+                                  ${formatMoney(paidAmt)}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 font-mono pt-1 border-t border-slate-200/70">
+                                <span className="font-sans text-slate-600 font-bold">
+                                  剩餘未沖銷
+                                </span>
+                                <span
+                                  className={`font-extrabold text-sm ${
+                                    unpaidAmt > 0
+                                      ? "text-rose-600"
+                                      : "text-slate-800"
+                                  }`}
+                                >
+                                  ${formatMoney(unpaidAmt)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         ) : reportSubTab === "AP" ? (
@@ -2033,8 +2230,8 @@ export default function AccountingPage() {
                   <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
                     <th className="py-4 px-6 w-[25%]">客戶編號</th>
                     <th className="py-4 px-6 w-[35%]">客戶名稱</th>
-                    <th className="py-4 px-6 text-right">歷史總應收</th>
-                    <th className="py-4 px-6 text-right">歷史總已收</th>
+                    <th className="py-4 px-6 text-right">當月總應收</th>
+                    <th className="py-4 px-6 text-right">當月總已收</th>
                     <th className="py-4 px-6 text-right text-rose-600">
                       累積欠額
                     </th>
@@ -2050,7 +2247,7 @@ export default function AccountingPage() {
                         資料載入中...
                       </td>
                     </tr>
-                  ) : debtData.length === 0 ? (
+                  ) : filteredDebtData.length === 0 ? (
                     <tr>
                       <td
                         colSpan="5"
@@ -2060,7 +2257,7 @@ export default function AccountingPage() {
                       </td>
                     </tr>
                   ) : (
-                    debtData.map((row) => (
+                    filteredDebtData.map((row) => (
                       <tr
                         key={row.customer_id}
                         className="hover:bg-rose-50/30 transition-colors"
@@ -3366,7 +3563,7 @@ export default function AccountingPage() {
               <div>
                 <div className="flex justify-between items-center mb-3">
                   <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                    1. 輸入收付款金額 (可單選或組合多種方式，自動匯總為沖銷水庫)
+                    1. 輸入收付款金額
                   </h4>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
@@ -3529,13 +3726,13 @@ export default function AccountingPage() {
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-slate-200/70 pb-3">
                   <div>
                     <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      2. 點選要沖銷的單據 (依勾選先後順序自動從總額水庫扣抵)
+                      2. 點選要沖銷的單據
                     </h4>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 md:gap-4 bg-white px-4 py-2 rounded-full border border-slate-200/80 shadow-2xs text-xs font-bold">
                     <div>
-                      <span className="text-slate-400 mr-1.5">收付總水庫:</span>
+                      <span className="text-slate-400 mr-1.5">收付總:</span>
                       <span className="font-mono font-extrabold text-slate-900 text-sm">
                         ${formatMoney(poolSummary.totalPool)}
                       </span>
@@ -3550,7 +3747,7 @@ export default function AccountingPage() {
                     <span className="text-slate-200">|</span>
                     <div>
                       <span className="text-slate-400 mr-1.5">
-                        水庫剩餘可抵:
+                        剩餘沖銷金額:
                       </span>
                       <span
                         className={`font-mono font-extrabold text-sm ${
@@ -3661,7 +3858,7 @@ export default function AccountingPage() {
                                     <span className="text-[10px] font-sans">
                                       (
                                       {allocated === 0
-                                        ? "水庫已用罄"
+                                        ? "無剩餘沖銷金額"
                                         : remainUnpaid === 0
                                           ? "結清"
                                           : "仍欠款"}

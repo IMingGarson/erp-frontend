@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import CustomDialog from "./components/customDialog";
 import { fetchWithAuth } from "./utils/fetchWithAuth";
 import {
@@ -8,6 +8,7 @@ import {
   PackageCheck,
   Search,
   Plus,
+  ChevronDown,
 } from "lucide-react";
 
 // ==========================================
@@ -16,6 +17,189 @@ import {
 const formatDisplayNum = (val) => {
   if (val === null || val === undefined || isNaN(parseFloat(val))) return "";
   return parseFloat(val).toString();
+};
+
+const formatRoundedNum = (val, decimals = 2) => {
+  if (val === null || val === undefined || isNaN(parseFloat(val))) return "0";
+  const factor = Math.pow(10, decimals);
+  return (Math.round(parseFloat(val) * factor) / factor).toString();
+};
+
+const parseWeightPerPack = (specString) => {
+  const specMatch = (specString || "").match(/([\d.]+)\s*KG/i);
+  return specMatch ? parseFloat(specMatch[1]) : 1;
+};
+
+const calcKgPerSalesUnit = ({
+  spec,
+  sales_unit_quantity,
+  sales_pack_quantity,
+}) => {
+  const unitQty = parseFloat(sales_unit_quantity) || 1;
+  const packQty = parseFloat(sales_pack_quantity) || 1;
+  const weightPerPack = parseWeightPerPack(spec);
+  const packsPerUnit = unitQty > 0 ? packQty / unitQty : 1;
+  return Math.max(packsPerUnit * weightPerPack, 0.0001);
+};
+
+const formatConvertedShipmentText = (note) => {
+  const qtyVal = parseFloat(note?.quantity) || 0;
+  const profile = note?.production_order_detail?.product_profile || {};
+  const specStr = note?.spec || profile.spec || "";
+  const salesUnit = profile.sales_unit || note?.unit || "箱";
+  const unitQty = parseFloat(profile.sales_unit_quantity) || 1;
+  const packQty = parseFloat(profile.sales_pack_quantity) || 1;
+
+  const isKgUnit = String(note?.unit || "").toUpperCase() === "KG";
+  const kgPerSalesUnit = calcKgPerSalesUnit({
+    spec: specStr,
+    sales_unit_quantity: unitQty,
+    sales_pack_quantity: packQty,
+  });
+
+  const salesUnitQty = isKgUnit ? qtyVal / kgPerSalesUnit : qtyVal;
+  return `${formatRoundedNum(salesUnitQty)} ${salesUnit}`;
+};
+
+// ==========================================
+// 客製化可搜尋下拉選單
+// ==========================================
+const SearchableSelect = ({
+  value,
+  onChange,
+  options,
+  placeholder = "請選擇...",
+  disabled = false,
+  searchPlaceholder = "輸入關鍵字搜尋...",
+  emptyText = "查無符合資料",
+  menuClassName = "",
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setIsOpen(false);
+        setSearchTerm("");
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const selectedOption = options.find(
+    (opt) => String(opt.value) === String(value),
+  );
+
+  const filteredOptions = useMemo(() => {
+    const kw = searchTerm.trim().toLowerCase();
+    if (!kw) return options;
+    return options.filter((opt) => {
+      const labelMatch = String(opt.label || "")
+        .toLowerCase()
+        .includes(kw);
+      const subMatch = String(opt.subLabel || "")
+        .toLowerCase()
+        .includes(kw);
+      const codeMatch = String(opt.code || "")
+        .toLowerCase()
+        .includes(kw);
+      return labelMatch || subMatch || codeMatch;
+    });
+  }, [options, searchTerm]);
+
+  return (
+    <div className="relative w-full" ref={containerRef}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => {
+          if (disabled) return;
+          setIsOpen((prev) => {
+            const next = !prev;
+            if (!next) setSearchTerm("");
+            return next;
+          });
+        }}
+        className={`w-full min-h-11 px-4 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium flex items-center justify-between gap-2 text-left transition-all shadow-sm ${
+          disabled
+            ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+            : "cursor-pointer hover:border-slate-300 text-slate-800"
+        } ${isOpen ? "ring-4 ring-blue-500/10 border-blue-500" : ""}`}
+      >
+        <span
+          className={`truncate ${
+            selectedOption ? "text-slate-900 font-semibold" : "text-slate-400"
+          }`}
+        >
+          {selectedOption ? selectedOption.label : placeholder}
+        </span>
+        <ChevronDown
+          size={16}
+          className={`text-slate-400 transition-transform shrink-0 ${
+            isOpen ? "rotate-180 text-blue-600" : ""
+          }`}
+        />
+      </button>
+
+      {isOpen && !disabled && (
+        <div
+          className={`absolute z-40 top-[calc(100%+6px)] left-0 right-0 min-w-[280px] bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden ${menuClassName}`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="p-2.5 border-b border-slate-100 bg-slate-50/80">
+            <input
+              type="text"
+              autoFocus
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder={searchPlaceholder}
+              className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+            />
+          </div>
+          <div className="max-h-60 overflow-y-auto p-1.5 divide-y divide-slate-50">
+            {filteredOptions.length > 0 ? (
+              filteredOptions.map((opt) => (
+                <div
+                  key={opt.value}
+                  onClick={() => {
+                    onChange(opt.value);
+                    setIsOpen(false);
+                    setSearchTerm("");
+                  }}
+                  className={`px-3.5 py-2.5 rounded-xl cursor-pointer transition-colors flex flex-col gap-0.5 ${
+                    String(value) === String(opt.value)
+                      ? "bg-blue-50 text-blue-700 font-bold"
+                      : "text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span className="font-semibold truncate">{opt.label}</span>
+                    {opt.badge && (
+                      <span className="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-lg shrink-0">
+                        {opt.badge}
+                      </span>
+                    )}
+                  </div>
+                  {opt.subLabel && (
+                    <span className="text-xs text-slate-500 truncate">
+                      {opt.subLabel}
+                    </span>
+                  )}
+                </div>
+              ))
+            ) : (
+              <div className="px-4 py-4 text-xs font-medium text-slate-400 text-center">
+                {emptyText}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 };
 
 const DeliveryNoteTemplate = ({ note }) => {
@@ -134,13 +318,6 @@ const DeliveryNoteTemplate = ({ note }) => {
             </td>
             <td className="border border-black px-2 py-1 text-left">
               {profile?.name || ""}
-              {/* {note.return_type && (
-                <div className="text-[11px] text-red-600 font-normal mt-0.5">
-                  【{note.return_type === "RETURN" ? "退貨" : "折讓"}】 金額: -$
-                  {formatDisplayNum(note.return_amount)} / 數量:{" "}
-                  {formatDisplayNum(note.return_qty)}
-                </div>
-              )} */}
             </td>
             <td className="border border-black px-2 py-1">{note.spec || ""}</td>
             <td className="border border-black px-2 py-1 text-right font-mono font-medium">
@@ -277,6 +454,10 @@ const DeliveryNotePage = () => {
   const [searchTerm, setSearchTerm] = useState("");
 
   const [selectedCustomerCode, setSelectedCustomerCode] = useState("");
+  const [selectedPoMeta, setSelectedPoMeta] = useState({
+    targetQtyKg: 0,
+    remainingQtyKg: 0,
+  });
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -376,6 +557,7 @@ const DeliveryNotePage = () => {
 
   const openModal = () => {
     setSelectedCustomerCode("");
+    setSelectedPoMeta({ targetQtyKg: 0, remainingQtyKg: 0 });
     setFormData({
       production_order: "",
       note_date: new Date().toISOString().split("T")[0],
@@ -410,9 +592,9 @@ const DeliveryNotePage = () => {
   const closeModal = () => setIsModalOpen(false);
 
   // 🌟 步驟 1：選擇客戶後，自動帶入客戶基本資料，並清空已選的生產單
-  const handleCustomerChange = async (e) => {
-    const custCode = e.target.value;
+  const applyCustomerSelection = (custCode) => {
     setSelectedCustomerCode(custCode);
+    setSelectedPoMeta({ targetQtyKg: 0, remainingQtyKg: 0 });
 
     const foundCust = customers.find(
       (c) => String(c.code) === String(custCode),
@@ -433,23 +615,57 @@ const DeliveryNotePage = () => {
       product_code: "",
       spec: "",
       quantity: 0,
+      maxQuantity: 999999,
     }));
   };
 
-  // 🌟 步驟 2：依據所選客戶過濾出對應的生產單
-  const filteredProductionOrders = useMemo(() => {
+  const customerOptions = useMemo(() => {
+    const list = Array.isArray(customers) ? customers : [];
+    return list.map((cus) => ({
+      value: cus.code,
+      code: cus.code || "",
+      name: cus.name || "",
+      label: `[${cus.code}] ${cus.name}`,
+    }));
+  }, [customers]);
+
+  // 🌟 步驟 2：依據所選客戶過濾出對應且尚未全數送完的生產單
+  const productionOrderOptions = useMemo(() => {
     if (!selectedCustomerCode) return [];
-    return productionOrders.filter((po) => {
-      const poCustomerCode = po.vendor_info?.code;
-      return String(poCustomerCode) === String(selectedCustomerCode);
-    });
+    return productionOrders
+      .filter((po) => {
+        if (po.is_fully_delivered) return false;
+        const poCustomerCode = po.vendor_info?.code;
+        return String(poCustomerCode) === String(selectedCustomerCode);
+      })
+      .map((po) => {
+        const pProfile = po.product_profile || {};
+        const pUnit = pProfile.sales_unit || "箱";
+        const kgPerU = calcKgPerSalesUnit({
+          spec: pProfile.spec || "",
+          sales_unit_quantity: pProfile.sales_unit_quantity,
+          sales_pack_quantity: pProfile.sales_pack_quantity,
+        });
+        const remKg = parseFloat(po.remaining_qty) || 0;
+        const remUnits = remKg / kgPerU;
+        return {
+          value: po.id,
+          code: po.order_number || "",
+          name: pProfile.name || "",
+          label: `[${po.order_number}] ${pProfile.name || ""}`,
+          subLabel: pProfile.spec ? `規格：${pProfile.spec}` : "",
+          badge: `剩餘 ${formatRoundedNum(remUnits)} ${pUnit} (${formatRoundedNum(remKg)} KG)`,
+        };
+      });
   }, [productionOrders, selectedCustomerCode]);
 
   // 🌟 步驟 3：選擇生產單後帶出產品與規格明細
-  const handleProductionOrderChange = async (e) => {
-    const poId = e.target.value;
+  const applyProductionOrderSelection = async (poId) => {
     setFormData((prev) => ({ ...prev, production_order: poId }));
-    if (!poId) return;
+    if (!poId) {
+      setSelectedPoMeta({ targetQtyKg: 0, remainingQtyKg: 0 });
+      return;
+    }
 
     setIsFetchingPO(true);
     try {
@@ -459,21 +675,43 @@ const DeliveryNotePage = () => {
       const poJson = await res.json();
       const data = poJson.data || poJson;
       const profile = data.product_profile || {};
+      const specVal = profile.spec || "";
+      const salesUnitVal = profile.sales_unit || "箱";
+      const salesPackUnitVal = profile.sales_pack_unit || "包";
+      const salesUnitQtyVal = parseFloat(profile.sales_unit_quantity) || 1;
+      const salesPackQtyVal = parseFloat(profile.sales_pack_quantity) || 1;
+
+      const kgPerUnit = calcKgPerSalesUnit({
+        spec: specVal,
+        sales_unit_quantity: salesUnitQtyVal,
+        sales_pack_quantity: salesPackQtyVal,
+      });
+      const targetKg = parseFloat(data.target_qty) || 0;
+      const remKg = parseFloat(data.remaining_qty) || 0;
+      const maxSalesUnits = Math.max(
+        Math.floor((remKg / kgPerUnit) * 10000) / 10000,
+        0,
+      );
+
+      setSelectedPoMeta({
+        targetQtyKg: targetKg,
+        remainingQtyKg: remKg,
+      });
 
       setFormData((prev) => ({
         ...prev,
         used_batch_number: data?.used_batch_number || "",
         product_name: profile.name || "",
         product_code: profile.code || "",
-        spec: profile.spec || "",
-        unit: profile.sales_unit || "箱",
-        sales_unit: profile.sales_unit || "箱",
-        sales_pack_unit: profile.sales_pack_unit || "包",
-        sales_unit_quantity: parseFloat(profile.sales_unit_quantity) || 1,
-        sales_pack_quantity: parseFloat(profile.sales_pack_quantity) || 1,
+        spec: specVal,
+        unit: salesUnitVal,
+        sales_unit: salesUnitVal,
+        sales_pack_unit: salesPackUnitVal,
+        sales_unit_quantity: salesUnitQtyVal,
+        sales_pack_quantity: salesPackQtyVal,
         sales_price: profile.sales_price || 0,
         quantity: 0,
-        maxQuantity: parseFloat(data.remaining_qty) || 0,
+        maxQuantity: maxSalesUnits,
       }));
     } catch (error) {
       console.error("載入生產單與客戶資料失敗", error);
@@ -520,26 +758,61 @@ const DeliveryNotePage = () => {
     }
   }, [formData.quantity, formData.sales_price]);
 
-  // 動態計算 Modal 內的出貨重量提示
-  const { estimatedModalWeight, weightPerPack } = useMemo(() => {
-    const q = parseFloat(formData.quantity) || 0;
-    const packQty = parseFloat(formData.sales_pack_quantity) || 1;
-    const unitQty = parseFloat(formData.sales_unit_quantity) || 1;
+  // 動態計算 Modal 內的出貨重量提示與總量/已出貨換算提示
+  const { estimatedModalWeight, weightPerPack, shipmentSummary } =
+    useMemo(() => {
+      const q = parseFloat(formData.quantity) || 0;
+      const packQty = parseFloat(formData.sales_pack_quantity) || 1;
+      const unitQty = parseFloat(formData.sales_unit_quantity) || 1;
+      const salesUnitLabel = formData.sales_unit || "箱";
 
-    const specMatch = (formData.spec || "").match(/([\d.]+)\s*KG/i);
-    const wPerPack = specMatch ? parseFloat(specMatch[1]) : 1;
+      const wPerPack = parseWeightPerPack(formData.spec);
+      const totalPacks = q * (packQty / unitQty);
+      const kgPerUnit = calcKgPerSalesUnit({
+        spec: formData.spec,
+        sales_unit_quantity: unitQty,
+        sales_pack_quantity: packQty,
+      });
 
-    const totalPacks = q * (packQty / unitQty);
-    return {
-      estimatedModalWeight: totalPacks * wPerPack,
-      weightPerPack: wPerPack, // 🌟 補回 weightPerPack 供 Modal 介面顯示使用
-    };
-  }, [
-    formData.quantity,
-    formData.sales_pack_quantity,
-    formData.sales_unit_quantity,
-    formData.spec,
-  ]);
+      const targetKg = selectedPoMeta.targetQtyKg || 0;
+      const remKg = selectedPoMeta.remainingQtyKg || 0;
+      const shippedKg = Math.max(targetKg - remKg, 0);
+
+      const totalUnits = targetKg / kgPerUnit;
+      const shippedUnits = shippedKg / kgPerUnit;
+      const remainingUnits = remKg / kgPerUnit;
+
+      let statusText = "尚未出貨";
+      if (remKg <= 0.0001 && targetKg > 0) {
+        statusText = `已全數出貨（共 ${formatRoundedNum(totalUnits)} ${salesUnitLabel}）`;
+      } else if (shippedKg <= 0.0001) {
+        statusText = `尚未出貨，剩餘 ${formatRoundedNum(remainingUnits)} ${salesUnitLabel} 未出貨`;
+      } else {
+        statusText = `已出貨 ${formatRoundedNum(shippedUnits)} ${salesUnitLabel}，剩餘 ${formatRoundedNum(remainingUnits)} ${salesUnitLabel} 未出貨`;
+      }
+
+      return {
+        estimatedModalWeight: totalPacks * wPerPack,
+        weightPerPack: wPerPack,
+        shipmentSummary: {
+          salesUnitLabel,
+          targetUnitsText: `${formatRoundedNum(totalUnits)} ${salesUnitLabel}`,
+          targetKgText: `${formatRoundedNum(targetKg)} KG`,
+          shippedUnitsText: `${formatRoundedNum(shippedUnits)} ${salesUnitLabel}`,
+          shippedKgText: `${formatRoundedNum(shippedKg)} KG`,
+          remainingUnitsText: `${formatRoundedNum(remainingUnits)} ${salesUnitLabel}`,
+          remainingKgText: `${formatRoundedNum(remKg)} KG`,
+          statusText,
+        },
+      };
+    }, [
+      formData.quantity,
+      formData.sales_pack_quantity,
+      formData.sales_unit_quantity,
+      formData.sales_unit,
+      formData.spec,
+      selectedPoMeta,
+    ]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -587,6 +860,7 @@ const DeliveryNotePage = () => {
       });
       if (!res.ok) throw new Error("新增失敗");
       await fetchDeliveryNotes();
+      await fetchProductionOrders();
       closeModal();
       showAlert("儲存成功", "已成功開立銷貨單並完成庫存扣除。", "success");
     } catch (error) {
@@ -651,6 +925,10 @@ const DeliveryNotePage = () => {
     return list.filter(
       (n) =>
         (n.note_number && n.note_number.toLowerCase().includes(term)) ||
+        (n.production_order_detail?.order_number &&
+          String(n.production_order_detail.order_number)
+            .toLowerCase()
+            .includes(term)) ||
         (n.customer_info?.name &&
           n.customer_info.name.toLowerCase().includes(term)) ||
         (n.customer_info?.code && n.customer_info.code.includes(term)),
@@ -668,18 +946,18 @@ const DeliveryNotePage = () => {
   }
   return (
     <>
-      <div className="print:hidden p-6 md:p-8 max-w-7xl mx-auto bg-slate-50 min-h-screen font-sans text-slate-900 w-full">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+      <div className="print:hidden p-4 md:p-6 lg:p-8 max-w-7xl mx-auto bg-slate-50 min-h-screen font-sans text-slate-900 w-full">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 md:mb-8 gap-4">
           <div>
-            <h2 className="text-3xl font-bold text-slate-900 tracking-tight">
+            <h2 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
               銷貨單管理
             </h2>
           </div>
         </div>
 
         {/* 系統功能說明 Banner */}
-        <div className="bg-blue-50/70 backdrop-blur-md text-blue-900 text-sm p-5 md:p-6 rounded-3xl mb-10 border border-blue-200/60 shadow-sm print:hidden">
-          <p className="flex items-center gap-2 font-semibold mb-3 text-lg">
+        <div className="bg-blue-50/70 backdrop-blur-md text-blue-900 text-sm p-5 md:p-6 rounded-3xl mb-8 md:mb-10 border border-blue-200/60 shadow-sm print:hidden">
+          <p className="flex items-center gap-2 font-semibold mb-3 text-base md:text-lg">
             <span className="text-xl">💡</span> 系統功能說明
           </p>
           <ul className="list-disc list-inside space-y-2 ml-2 text-slate-700 font-medium">
@@ -698,7 +976,7 @@ const DeliveryNotePage = () => {
         )}
 
         {/* 頂部操作工具列 */}
-        <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden p-6 mb-8 flex flex-col md:flex-row justify-between items-center gap-5 w-full">
+        <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden p-5 md:p-6 mb-6 md:mb-8 flex flex-col md:flex-row justify-between items-center gap-4 md:gap-5 w-full">
           <div className="relative w-full md:w-80">
             <Search
               className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
@@ -706,10 +984,10 @@ const DeliveryNotePage = () => {
             />
             <input
               type="text"
-              placeholder="搜尋單號或客戶名稱..."
+              placeholder="搜尋單號、生產單號或客戶..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full h-[48px] pl-11 pr-12 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 focus:outline-none shadow-sm transition-all text-slate-800"
+              className="w-full h-[46px] md:h-[48px] pl-11 pr-12 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 focus:outline-none shadow-sm transition-all text-slate-800"
             />
             {searchTerm && (
               <button
@@ -723,7 +1001,7 @@ const DeliveryNotePage = () => {
 
           <button
             onClick={() => openModal()}
-            className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-sm hover:-translate-y-1 w-full md:w-auto whitespace-nowrap"
+            className="px-5 md:px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-sm hover:-translate-y-1 w-full md:w-auto whitespace-nowrap"
           >
             <Plus size={18} strokeWidth={2.5} /> 開立銷貨單
           </button>
@@ -733,46 +1011,61 @@ const DeliveryNotePage = () => {
         <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden mb-8 min-h-[400px]">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse whitespace-nowrap">
-              <thead className="bg-slate-50 border-b border-slate-200 text-sm text-slate-500 font-medium tracking-wide">
+              <thead className="bg-slate-50 border-b border-slate-200 text-xs md:text-sm text-slate-500 font-medium tracking-wide">
                 <tr>
-                  <th className="py-4 px-5 w-12 text-center"></th>
-                  <th className="py-4 px-5">單據編號</th>
-                  <th className="py-4 px-5">單據日期</th>
-                  <th className="py-4 px-5">客戶名稱</th>
-                  <th className="py-4 px-5 text-right">出貨量</th>
-                  <th className="py-4 px-5 text-center">異動狀態</th>
-                  <th className="py-4 px-5 text-center">操作</th>
+                  <th className="py-3.5 md:py-4 px-3 md:px-5 w-10 md:w-12 text-center"></th>
+                  <th className="py-3.5 md:py-4 px-3 md:px-5">
+                    單據編號 / 日期
+                  </th>
+                  <th className="py-3.5 md:py-4 px-3 md:px-5">生產單號</th>
+                  <th className="py-3.5 md:py-4 px-3 md:px-5">客戶名稱</th>
+                  <th className="py-3.5 md:py-4 px-3 md:px-5 text-right">
+                    出貨量
+                  </th>
+                  <th className="py-3.5 md:py-4 px-3 md:px-5 text-center">
+                    異動狀態
+                  </th>
+                  <th className="py-3.5 md:py-4 px-3 md:px-5 text-center">
+                    操作
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm bg-white">
                 {processedNotes.length > 0 ? (
                   processedNotes.map((note) => {
                     const isExpanded = expandedNoteIds.includes(note.id);
+                    const poOrderNumber =
+                      note.production_order_detail?.order_number || "-";
+                    const convertedQtyText = formatConvertedShipmentText(note);
                     return (
                       <React.Fragment key={note.id}>
                         <tr
                           className={`hover:bg-blue-50/30 cursor-pointer transition-colors group ${isExpanded ? "bg-blue-50/30" : ""}`}
                           onClick={() => handleToggleExpand(note.id)}
                         >
-                          <td className="py-4 px-5 text-center text-slate-300 text-sm font-semibold group-hover:text-blue-500 transition-colors">
+                          <td className="py-3.5 md:py-4 px-3 md:px-5 text-center text-slate-300 text-sm font-semibold group-hover:text-blue-500 transition-colors">
                             {isExpanded ? "▼" : "▶"}
                           </td>
-                          <td className="py-4 px-5 font-mono font-semibold text-slate-900 text-sm group-hover:text-blue-600 transition-colors">
-                            {note.note_number}
+                          <td className="py-3.5 md:py-4 px-3 md:px-5">
+                            <div className="flex flex-col gap-0.5">
+                              <span className="font-mono font-semibold text-slate-900 text-sm group-hover:text-blue-600 transition-colors">
+                                {note.note_number}
+                              </span>
+                              <span className="text-slate-400 font-mono text-xs">
+                                {note.note_date}
+                              </span>
+                            </div>
                           </td>
-                          <td className="py-4 px-5 text-slate-500 font-mono text-sm">
-                            {note.note_date}
+                          <td className="py-3.5 md:py-4 px-3 md:px-5 font-mono font-semibold text-slate-700 text-xs md:text-sm">
+                            {poOrderNumber}
                           </td>
-                          <td className="py-4 px-5 font-semibold text-slate-800 text-base">
+                          <td className="py-3.5 md:py-4 px-3 md:px-5 font-semibold text-slate-800 text-sm md:text-base">
                             {note.customer_info?.name || "-"}
                           </td>
-                          <td className="py-4 px-5 text-slate-900 font-mono font-bold text-right text-base">
-                            {formatDisplayNum(note.quantity)}{" "}
-                            <span className="text-slate-400 font-medium text-sm ml-1">
-                              {note.unit}
-                            </span>
+                          <td className="py-3.5 md:py-4 px-3 md:px-5 text-slate-900 font-mono font-bold text-right text-sm md:text-base">
+                            {convertedQtyText}
                           </td>
-                          <td className="py-4 px-5 text-center">
+                          <td className="py-3.5 md:py-4 px-3 md:px-5 text-center">
                             {note.return_type ? (
                               <span
                                 className={`px-3 py-1 rounded-xl text-xs font-black border inline-block ${
@@ -796,19 +1089,19 @@ const DeliveryNotePage = () => {
                             )}
                           </td>
                           <td
-                            className="py-4 px-5 text-center whitespace-nowrap"
+                            className="py-3.5 md:py-4 px-3 md:px-5 text-center whitespace-nowrap"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="flex items-center justify-center gap-2">
                               <button
                                 onClick={(e) => handlePrintRow(e, note)}
-                                className="px-3 py-2 bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 transition-all duration-300 text-sm font-semibold shadow-sm flex items-center justify-center gap-1.5 whitespace-nowrap"
+                                className="px-3 py-2 bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 transition-all duration-300 text-xs md:text-sm font-semibold shadow-sm flex items-center justify-center gap-1.5 whitespace-nowrap"
                               >
                                 <Printer size={14} strokeWidth={2.5} /> 列印
                               </button>
                               <button
                                 onClick={(e) => handleDeleteNote(e, note)}
-                                className="px-3 py-2 bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-500 hover:text-white transition-all duration-300 font-semibold text-sm shadow-sm whitespace-nowrap flex items-center justify-center gap-1.5"
+                                className="px-3 py-2 bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-500 hover:text-white transition-all duration-300 font-semibold text-xs md:text-sm shadow-sm whitespace-nowrap flex items-center justify-center gap-1.5"
                                 title="刪除單據"
                               >
                                 <Trash2 size={14} strokeWidth={2.5} /> 刪除
@@ -853,11 +1146,11 @@ const DeliveryNotePage = () => {
         {/* 開立銷貨單 Modal */}
         {/* ========================================== */}
         {isModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-6">
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 md:p-6">
             <div className="bg-slate-50 max-w-5xl w-full max-h-[90vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden border border-slate-200">
               {/* Modal Header */}
-              <div className="bg-white/90 backdrop-blur-xl border-b border-slate-200 p-6 flex justify-between items-center z-10 shadow-sm shrink-0">
-                <h3 className="text-xl font-bold text-slate-900 tracking-wide flex items-center gap-3">
+              <div className="bg-white/90 backdrop-blur-xl border-b border-slate-200 p-5 md:p-6 flex justify-between items-center z-10 shadow-sm shrink-0">
+                <h3 className="text-lg md:text-xl font-bold text-slate-900 tracking-wide flex items-center gap-3">
                   <ReceiptText className="text-blue-600" size={26} />
                   開立銷貨單
                 </h3>
@@ -872,33 +1165,25 @@ const DeliveryNotePage = () => {
               {/* Modal Body */}
               <form
                 onSubmit={handleSubmit}
-                className="overflow-y-auto p-6 md:p-8 flex-1 bg-slate-50/50 font-sans space-y-8"
+                className="overflow-y-auto p-5 md:p-8 flex-1 bg-slate-50/50 font-sans space-y-6 md:space-y-8"
               >
-                {/* 頂部：1. 選擇客戶 -> 2. 選擇該客戶的生產單 -> 3. 日期 */}
-                <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {/* 頂部：1. 選擇客戶 & 2. 連動生產單（寬欄防截斷）＋ 3. 單據日期 */}
+                <div className="bg-white p-5 md:p-6 rounded-3xl border border-slate-200 shadow-sm space-y-5">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 md:gap-6">
                     {/* 1. 選擇客戶 */}
                     <div>
                       <label className="block text-sm font-medium text-slate-500 mb-2">
                         選擇客戶 <span className="text-red-500">*</span>
                       </label>
-                      <div className="relative">
-                        <select
-                          value={selectedCustomerCode}
-                          onChange={handleCustomerChange}
-                          required
-                          className="appearance-none w-full h-11 bg-white border border-slate-200 rounded-xl px-4 py-2 text-sm font-medium focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm cursor-pointer text-slate-800"
-                        >
-                          <option value="" disabled>
-                            -- 請選擇客戶 --
-                          </option>
-                          {customers.map((cus) => (
-                            <option key={cus.id} value={cus.code}>
-                              [{cus.code}] {cus.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <SearchableSelect
+                        value={selectedCustomerCode}
+                        onChange={applyCustomerSelection}
+                        options={customerOptions}
+                        placeholder="-- 請選擇客戶 --"
+                        searchPlaceholder="搜尋客戶編號或名稱..."
+                        emptyText="查無符合的客戶"
+                        menuClassName="w-full lg:w-[440px]"
+                      />
                     </div>
 
                     {/* 2. 選擇該客戶的生產單 */}
@@ -906,41 +1191,30 @@ const DeliveryNotePage = () => {
                       <label className="block text-sm font-medium text-slate-500 mb-2">
                         連動生產單 <span className="text-red-500">*</span>
                       </label>
-                      <div className="relative">
-                        <select
-                          name="production_order"
-                          value={formData.production_order}
-                          onChange={handleProductionOrderChange}
-                          required
-                          disabled={!selectedCustomerCode}
-                          className="appearance-none w-full h-11 bg-white border border-slate-200 rounded-xl px-4 py-2 text-sm font-medium focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm cursor-pointer text-slate-800 disabled:bg-slate-100 disabled:text-slate-400"
-                        >
-                          <option value="" disabled>
-                            {selectedCustomerCode
-                              ? "-- 請選擇生產單 --"
-                              : "-- 請先選擇客戶 --"}
-                          </option>
-                          {filteredProductionOrders.map((po) => (
-                            <option
-                              key={po.id}
-                              value={po.id}
-                              disabled={po.is_fully_delivered}
-                            >
-                              [{po.order_number}]{" "}
-                              {po.product_profile?.name || ""}{" "}
-                              {po.is_fully_delivered ? " (已出清)" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <SearchableSelect
+                        value={formData.production_order}
+                        onChange={applyProductionOrderSelection}
+                        options={productionOrderOptions}
+                        disabled={!selectedCustomerCode}
+                        placeholder={
+                          selectedCustomerCode
+                            ? "-- 請選擇生產單 --"
+                            : "-- 請先選擇客戶 --"
+                        }
+                        searchPlaceholder="搜尋生產單號或品名..."
+                        emptyText="此客戶目前無可出貨生產單或查無相符單號"
+                        menuClassName="w-full lg:w-[480px]"
+                      />
                       {isFetchingPO && (
                         <span className="mt-2 inline-block text-blue-600 text-xs font-semibold animate-pulse">
                           資料載入中...
                         </span>
                       )}
                     </div>
+                  </div>
 
-                    {/* 3. 單據日期 */}
+                  {/* 3. 單據日期 */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6 pt-1 border-t border-slate-100">
                     <div>
                       <label className="block text-sm font-medium text-slate-500 mb-2">
                         單據日期 <span className="text-red-500">*</span>
@@ -1035,6 +1309,44 @@ const DeliveryNotePage = () => {
                       出貨明細設定
                     </span>
                   </div>
+
+                  {/* 總量、已出貨數量與剩餘狀態摘要列 */}
+                  {formData.production_order && (
+                    <div className="mx-6 mt-6 p-4 md:px-5 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                      <div className="grid grid-cols-2 gap-4 md:gap-8">
+                        <div>
+                          <div className="text-xs font-medium text-slate-400">
+                            生產單總量
+                          </div>
+                          <div className="text-sm md:text-base font-bold text-slate-800 font-mono mt-0.5">
+                            {shipmentSummary.targetUnitsText}{" "}
+                            <span className="text-xs font-normal text-slate-500">
+                              ({shipmentSummary.targetKgText})
+                            </span>
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs font-medium text-slate-400">
+                            已出貨數量
+                          </div>
+                          <div className="text-sm md:text-base font-bold text-slate-800 font-mono mt-0.5">
+                            {shipmentSummary.shippedUnitsText}{" "}
+                            <span className="text-xs font-normal text-slate-500">
+                              ({shipmentSummary.shippedKgText})
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200/90 text-xs md:text-sm font-semibold text-amber-900 self-start lg:self-center">
+                        <span>{shipmentSummary.statusText}</span>
+                        <span className="text-xs font-mono text-amber-700/80">
+                          · 剩餘 {shipmentSummary.remainingKgText}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="p-6 md:p-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
                     {/* 區塊 1: 產品資訊 */}
                     <div className="flex flex-col gap-4">

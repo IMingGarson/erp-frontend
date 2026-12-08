@@ -485,10 +485,98 @@ const SingleCustomerStatementPrintTemplate = ({
       });
   }, [customerRow, notes, startDate, endDate]);
 
-  const activeMovementRows = useMemo(
-    () => groupedMovements.flatMap((g) => g.items),
-    [groupedMovements],
-  );
+  const sortedNotes = useMemo(() => {
+    return [...notes].sort(
+      (a, b) => new Date(a.created_at) - new Date(b.created_at),
+    );
+  }, [notes]);
+
+  const { sameMonthMovementsByNoteKey, crossMonthMovementGroups } =
+    useMemo(() => {
+      const allMovs = [];
+      const seenKeys = new Set();
+
+      const addMov = (mov, fallbackGroupKey) => {
+        const effDate = mov.return_date || mov.created_at || mov.note_date;
+        if (!isDateInRange(effDate, startDate, endDate)) return;
+        const movMonth =
+          extractYearMonth(mov.return_date) ||
+          mov.group_month ||
+          getRecordGroupMonth(mov) ||
+          fallbackGroupKey ||
+          "UNKNOWN";
+        const dedupKey = `${mov.id ?? ""}|${mov.note_number ?? ""}|${movMonth}|${mov.return_type ?? ""}`;
+        if (seenKeys.has(dedupKey)) return;
+        seenKeys.add(dedupKey);
+        allMovs.push({ ...mov, _movMonth: movMonth });
+      };
+
+      if (
+        Array.isArray(customerRow.movement_groups) &&
+        customerRow.movement_groups.length > 0
+      ) {
+        customerRow.movement_groups.forEach((grp) => {
+          const gKey = grp.group_key || "UNKNOWN";
+          (grp.items || []).forEach((mov) => addMov(mov, gKey));
+        });
+      } else {
+        notes.forEach((dn) => {
+          if (!dn.return_type) return;
+          addMov(dn, getRecordGroupMonth(dn));
+        });
+      }
+
+      const noteMonthsByNumber = {};
+      sortedNotes.forEach((dn) => {
+        const nNum = String(dn.note_number || "");
+        const nMonth =
+          extractYearMonth(dn.created_at) ||
+          extractYearMonth(dn.note_date) ||
+          "UNKNOWN";
+        if (!noteMonthsByNumber[nNum]) noteMonthsByNumber[nNum] = new Set();
+        noteMonthsByNumber[nNum].add(nMonth);
+      });
+
+      const sameMonthMap = {};
+      const crossMonthGroupsMap = {};
+
+      allMovs.forEach((mov) => {
+        const nNum = String(mov.note_number || "");
+        const movMonth = mov._movMonth;
+        if (
+          noteMonthsByNumber[nNum] &&
+          noteMonthsByNumber[nNum].has(movMonth)
+        ) {
+          const pairKey = `${movMonth}__${nNum}`;
+          if (!sameMonthMap[pairKey]) sameMonthMap[pairKey] = [];
+          sameMonthMap[pairKey].push(mov);
+        } else {
+          if (!crossMonthGroupsMap[movMonth])
+            crossMonthGroupsMap[movMonth] = [];
+          crossMonthGroupsMap[movMonth].push(mov);
+        }
+      });
+
+      const crossGroups = Object.entries(crossMonthGroupsMap)
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([groupKey, items]) => ({
+          groupKey,
+          items: [...items].sort(
+            (a, b) => new Date(a.created_at) - new Date(b.created_at),
+          ),
+        }));
+
+      return {
+        sameMonthMovementsByNoteKey: sameMonthMap,
+        crossMonthMovementGroups: crossGroups,
+      };
+    }, [customerRow, notes, sortedNotes, startDate, endDate]);
+
+  const activeMovementRows = useMemo(() => {
+    const fromSame = Object.values(sameMonthMovementsByNoteKey).flat();
+    const fromCross = crossMonthMovementGroups.flatMap((g) => g.items);
+    return [...fromSame, ...fromCross];
+  }, [sameMonthMovementsByNoteKey, crossMonthMovementGroups]);
 
   const getInitialRowAmount = (dn) => {
     if (
@@ -614,39 +702,90 @@ const SingleCustomerStatementPrintTemplate = ({
           </tr>
         </thead>
         <tbody>
-          {notes.map((dn, idx) => {
+          {sortedNotes.map((dn, idx) => {
             const initialItemTotal = getInitialRowAmount(dn);
+            const nMonth =
+              extractYearMonth(dn.created_at) ||
+              extractYearMonth(dn.note_date) ||
+              "UNKNOWN";
+            const pairedMovements =
+              sameMonthMovementsByNoteKey[
+                `${nMonth}__${String(dn.note_number || "")}`
+              ] || [];
+
             return (
-              <tr key={idx} className="border-b border-black h-7">
-                <td className="border border-black text-center font-mono">
-                  {dn.note_date}
-                </td>
-                <td className="border border-black text-center font-mono">
-                  {dn.note_number}
-                </td>
-                <td className="border border-black text-left px-2 font-bold">
-                  {dn.product_name}
-                </td>
-                <td className="border border-black text-center">
-                  {dn.spec || "-"}
-                </td>
-                <td className="border border-black text-right font-mono px-2">
-                  {formatMoney(dn.sales_price || 0)}
-                </td>
-                <td className="border border-black text-right font-mono px-2">
-                  {formatMoney(dn.quantity)}
-                </td>
-                <td className="border border-black text-right font-mono px-2">
-                  {formatMoney(initialItemTotal)}
-                </td>
-                <td className="border border-black text-right font-mono px-2 font-bold">
-                  {formatMoney(initialItemTotal)}
-                </td>
-              </tr>
+              <React.Fragment key={dn.id || `${dn.note_number}-${idx}`}>
+                <tr className="border-b border-black h-7">
+                  <td className="border border-black text-center font-mono">
+                    {dn.note_date}
+                  </td>
+                  <td className="border border-black text-center font-mono">
+                    {dn.note_number}
+                  </td>
+                  <td className="border border-black text-left px-2 font-bold">
+                    {dn.product_name}
+                  </td>
+                  <td className="border border-black text-center">
+                    {dn.spec || "-"}
+                  </td>
+                  <td className="border border-black text-right font-mono px-2">
+                    {formatMoney(dn.sales_price || 0)}
+                  </td>
+                  <td className="border border-black text-right font-mono px-2">
+                    {formatMoney(dn.quantity)}
+                  </td>
+                  <td className="border border-black text-right font-mono px-2">
+                    {formatMoney(initialItemTotal)}
+                  </td>
+                  <td className="border border-black text-right font-mono px-2 font-bold">
+                    {formatMoney(initialItemTotal)}
+                  </td>
+                </tr>
+
+                {pairedMovements.map((mov, mIdx) => {
+                  const displayDate = mov.return_date || mov.note_date || "";
+                  const tagLabel =
+                    mov.return_type === "RETURN"
+                      ? "【退貨異動】"
+                      : "【銷貨折讓】";
+                  return (
+                    <tr
+                      key={`same-mov-${nMonth}-${mov.note_number || ""}-${mov.id || mIdx}`}
+                      className="border-b border-black h-7 bg-red-50/40 text-red-600"
+                    >
+                      <td className="border border-black text-center font-mono text-red-600">
+                        {displayDate}
+                      </td>
+                      <td className="border border-black text-center font-mono text-red-600">
+                        {mov.note_number}
+                      </td>
+                      <td
+                        className="border border-black text-left px-2 text-red-600 font-bold"
+                        colSpan="5"
+                      >
+                        {tagLabel} [{nMonth}]
+                        {mov.return_items && mov.return_items.length > 0
+                          ? ` 品項: ${formatReturnItemsDisplay(mov.return_items)}`
+                          : mov.product_name
+                            ? ` 品項: ${mov.product_name}`
+                            : ""}
+                        {mov.return_detail
+                          ? `｜細節: ${mov.return_detail}`
+                          : ""}
+                      </td>
+                      <td className="border border-black text-right font-mono px-2 font-bold text-red-600">
+                        {parseFloat(mov.return_amount || 0) > 0
+                          ? `-$${formatMoney(mov.return_amount)}`
+                          : "-"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </React.Fragment>
             );
           })}
 
-          {groupedMovements.map((grp) =>
+          {crossMonthMovementGroups.map((grp) =>
             grp.items.map((mov, mIdx) => {
               const displayDate = mov.return_date || mov.note_date || "";
               const tagLabel =
@@ -981,11 +1120,12 @@ export default function AccountingPage() {
     productionOrderNumber: "",
     spec: "",
     unit: "KG",
+    salesUnit: "",
+    salesPackUnit: "",
     availableItems: [],
     selectedItemIds: [],
     returnType: "RETURN",
     returnAmount: "",
-    returnQty: "",
     returnDetail: "",
     returnDate: new Date().toISOString().split("T")[0],
   };
@@ -1377,7 +1517,13 @@ export default function AccountingPage() {
       noteNumber: dn.note_number,
       productionOrderNumber: dn.production_order_detail?.order_number || "-",
       spec: baseSpec,
-      unit: dn.unit || productProfile?.unit || "KG",
+      unit: dn.unit || productProfile?.unit,
+      salesUnit: productProfile.sales_unit,
+      salesPackUnit:
+        productProfile?.sales_pack_unit &&
+        productProfile.sales_pack_unit !== "-"
+          ? productProfile.sales_pack_unit
+          : "",
       availableItems,
       selectedItemIds:
         preselectedIds.length > 0
@@ -1385,7 +1531,6 @@ export default function AccountingPage() {
           : availableItems.map((a) => a.id),
       returnType: dn.return_type || "RETURN",
       returnAmount: existingRetAmt > 0 ? String(existingRetAmt) : "",
-      returnQty: existingRetQty > 0 ? String(existingRetQty) : "",
       returnDetail: dn.return_detail || "",
       returnDate: dn.return_date || new Date().toISOString().split("T")[0],
     });
@@ -1399,7 +1544,6 @@ export default function AccountingPage() {
       selectedItemIds,
       returnType,
       returnAmount,
-      returnQty,
       returnDetail,
       returnDate,
     } = goodsMovementModal;
@@ -1407,12 +1551,16 @@ export default function AccountingPage() {
     if (!deliveryNoteId) return;
 
     if (selectedItemIds.length === 0) {
-      showAlert("提示", "請至少勾選一項退貨品項", "warning");
+      showAlert("提示", "請至少勾選一項異動品項", "warning");
       return;
     }
 
     if (!returnDetail.trim()) {
-      showAlert("提示", "請填寫退貨細節（例如：3包污染、2袋破損）", "warning");
+      showAlert(
+        "提示",
+        "請填寫異動細節（例如：退回 1 箱、3 包破損或報廢狀況）",
+        "warning",
+      );
       return;
     }
 
@@ -1420,16 +1568,9 @@ export default function AccountingPage() {
       returnAmount !== "" && returnAmount !== null
         ? parseFloat(returnAmount)
         : 0;
-    const parsedQty =
-      returnQty !== "" && returnQty !== null ? parseFloat(returnQty) : 0;
 
     if (Number.isNaN(parsedAmount) || parsedAmount < 0) {
       showAlert("提示", "請輸入有效的金額（不可小於 0）", "warning");
-      return;
-    }
-
-    if (Number.isNaN(parsedQty) || parsedQty < 0) {
-      showAlert("提示", "請輸入有效的退回數量（不可小於 0）", "warning");
       return;
     }
 
@@ -1448,7 +1589,7 @@ export default function AccountingPage() {
           body: JSON.stringify({
             return_type: returnType,
             return_amount: parsedAmount,
-            return_qty: parsedQty,
+            return_qty: 0,
             return_items: chosenItems,
             return_detail: returnDetail.trim(),
             return_date: returnDate || new Date().toISOString().split("T")[0],
@@ -3032,8 +3173,8 @@ export default function AccountingPage() {
       {/* 🌟 貨品異動 (退貨/折讓) Modal */}
       {goodsMovementModal.isOpen && (
         <div className="fixed inset-0 z-[80] bg-slate-900/45 backdrop-blur-sm flex justify-center items-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-[28px] shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200/80 animate-in zoom-in-95 duration-150">
-            <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
+          <div className="bg-white rounded-[28px] shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200/80 animate-in zoom-in-95 duration-150">
+            <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70 shrink-0">
               <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2.5">
                 <span className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
                   <RefreshCw size={16} strokeWidth={2.4} />
@@ -3049,8 +3190,12 @@ export default function AccountingPage() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveGoodsMovement} className="p-6 space-y-5">
-              <div className="grid grid-cols-3 gap-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/70">
+            <form
+              onSubmit={handleSaveGoodsMovement}
+              className="p-5 md:p-6 space-y-5 overflow-y-auto custom-scrollbar"
+            >
+              {/* 單據與重量／包材規格參考 */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/70">
                 <div>
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     銷貨單號
@@ -3069,7 +3214,7 @@ export default function AccountingPage() {
                 </div>
                 <div>
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    規格
+                    規格 / 重量參考
                   </span>
                   <div className="text-sm font-bold text-slate-700 truncate mt-0.5">
                     {goodsMovementModal.spec || "-"}
@@ -3077,7 +3222,8 @@ export default function AccountingPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* 異動類型、日期與金額 */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50/70 p-4 rounded-2xl border border-slate-200/70">
                 <div>
                   <label className="block text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">
                     異動類型 *
@@ -3132,12 +3278,10 @@ export default function AccountingPage() {
                         returnDate: e.target.value,
                       })
                     }
-                    className="w-full h-11 px-3.5 border border-slate-200/90 rounded-xl text-sm font-bold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                    className="w-full h-11 px-3.5 bg-white border border-slate-200/90 rounded-xl text-sm font-bold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                   />
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50/70 p-4 rounded-2xl border border-slate-200/70">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
                     {goodsMovementModal.returnType === "ALLOWANCE"
@@ -3164,38 +3308,14 @@ export default function AccountingPage() {
                     />
                   </div>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
-                    退回數量 ({goodsMovementModal.unit || "KG"})
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={goodsMovementModal.returnQty}
-                      onChange={(e) =>
-                        setGoodsMovementModal({
-                          ...goodsMovementModal,
-                          returnQty: e.target.value,
-                        })
-                      }
-                      placeholder="0"
-                      className="w-full h-11 pl-3.5 pr-12 bg-white border border-slate-200/90 rounded-xl text-sm font-mono font-extrabold text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-                    />
-                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
-                      {goodsMovementModal.unit || "KG"}
-                    </span>
-                  </div>
-                </div>
               </div>
 
+              {/* 異動品項選擇 */}
               <div>
                 <label className="block text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">
-                  品項選擇（勾選被退貨品項） *
+                  品項選擇（勾選異動品項） *
                 </label>
-                <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar">
+                <div className="space-y-2 max-h-36 overflow-y-auto custom-scrollbar">
                   {goodsMovementModal.availableItems.map((item) => {
                     const isChecked =
                       goodsMovementModal.selectedItemIds.includes(item.id);
@@ -3245,12 +3365,22 @@ export default function AccountingPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
-                  退貨細節（破損／污染包數與狀況紀錄） *
-                </label>
+              {/* 重點區塊：現場盤點與報廢細節 */}
+              <div className="bg-blue-50/35 p-4 md:p-5 rounded-2xl border border-blue-200/70 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                    異動細節（包材盤點與報廢狀況） *
+                  </label>
+                  <span className="text-[11px] font-semibold text-blue-700">
+                    建議註記幾{goodsMovementModal.salesUnit || "箱"}
+                    {goodsMovementModal.salesPackUnit
+                      ? `／幾${goodsMovementModal.salesPackUnit}`
+                      : ""}
+                    與破損／污染狀況
+                  </span>
+                </div>
                 <textarea
-                  rows={3}
+                  rows={4}
                   required
                   value={goodsMovementModal.returnDetail}
                   onChange={(e) =>
@@ -3259,12 +3389,12 @@ export default function AccountingPage() {
                       returnDetail: e.target.value,
                     })
                   }
-                  placeholder="例如：3包污染、2袋破損..."
-                  className="w-full px-4 py-2.5 border border-slate-200/90 rounded-2xl text-sm font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 resize-none"
+                  placeholder={`例如：現場點收 1 ${goodsMovementModal.salesUnit || "箱"}${goodsMovementModal.salesPackUnit ? `（內含 3 ${goodsMovementModal.salesPackUnit} 破損、2 ${goodsMovementModal.salesPackUnit} 污染）` : " 破損"}，已判定報廢`}
+                  className="w-full px-4 py-3 bg-white border border-slate-200/90 rounded-2xl text-sm font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 resize-none leading-relaxed"
                 />
               </div>
 
-              <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-100">
+              <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-100 shrink-0">
                 <button
                   type="button"
                   onClick={() =>

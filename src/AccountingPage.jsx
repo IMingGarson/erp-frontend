@@ -1102,6 +1102,388 @@ const AllCustomersSummaryPrintTemplate = ({
 };
 
 // ==========================================
+// 🌟 正式列印：應付帳款統計表全表（依月份 YYYY-MM 分組，Highlight 異動/處置批號）
+// ==========================================
+const AllProvidersApSummaryPrintTemplate = ({
+  apData,
+  batches,
+  providers,
+  apMovementsByProvider,
+  startDate,
+  endDate,
+}) => {
+  const todayStr = new Date()
+    .toLocaleDateString("zh-TW", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+    .replace(/\//g, "/");
+
+  const providerMetaMap = useMemo(() => {
+    const map = {};
+    extractArrayData(providers).forEach((p) => {
+      map[String(p.id)] = p;
+    });
+    return map;
+  }, [providers]);
+
+  const monthlyGroups = useMemo(() => {
+    const allBatches = extractArrayData(batches);
+    const groupsMap = {};
+
+    const ensureMonthBucket = (monthKey) => {
+      const mKey = monthKey || "UNKNOWN";
+      if (!groupsMap[mKey]) {
+        groupsMap[mKey] = {
+          monthKey: mKey,
+          providersMap: {},
+        };
+      }
+      return groupsMap[mKey];
+    };
+
+    const ensureProviderEntry = (monthBucket, row) => {
+      const pKey = String(row.provider_id);
+      if (!monthBucket.providersMap[pKey]) {
+        const meta = providerMetaMap[pKey] || {};
+        monthBucket.providersMap[pKey] = {
+          provider_id: row.provider_id,
+          provider_code: meta.code || row.provider_code || "",
+          provider_name: row.provider_name || meta.name || "未知廠商",
+          contact_phone: meta.phone || meta.contact_phone || "",
+          raw_purchase_total: 0,
+          deducted_amount: 0,
+          net_payable_total: 0,
+          item_count: 0,
+          anomaly_batches: [],
+          items: [],
+        };
+      }
+      return monthBucket.providersMap[pKey];
+    };
+
+    (apData || []).forEach((row) => {
+      const pKey = String(row.provider_id);
+      const items = Array.isArray(row.items) ? row.items : [];
+      const providerMatIds = new Set(
+        items
+          .map((it) => it.material_id)
+          .filter((id) => id !== null && id !== undefined)
+          .map((id) => String(id)),
+      );
+
+      const localMovs = apMovementsByProvider?.[pKey] || [];
+      const localMovByBatchId = {};
+      localMovs.forEach((m) => {
+        if (m.batch_id !== undefined && m.batch_id !== null) {
+          localMovByBatchId[String(m.batch_id)] = m;
+        }
+      });
+
+      const matchedBatches = allBatches.filter((b) => {
+        const matType = String(b.material_type || "").toUpperCase();
+        if (matType === "PRODUCTION" || matType === "SEMI") return false;
+        const prId = b.source_pr_item_detail?.requisition_id;
+        const matchPr =
+          prId !== undefined &&
+          prId !== null &&
+          items.some((it) => String(it.requisition_id) === String(prId));
+        const matchMat =
+          providerMatIds.size > 0 && providerMatIds.has(String(b.material));
+        return matchPr || matchMat || Boolean(localMovByBatchId[String(b.id)]);
+      });
+
+      const anomalyList = matchedBatches
+        .filter((b) => {
+          const localM = localMovByBatchId[String(b.id)];
+          const hasRet =
+            Boolean(b.return_type) ||
+            Boolean(localM?.movement_type) ||
+            parseFloat(b.return_amount || 0) > 0 ||
+            parseFloat(b.return_qty || 0) > 0;
+          const hasDisp =
+            (Boolean(b.disposal_type) && b.disposal_type !== "NONE") ||
+            (Boolean(localM?.disposal_type) && localM.disposal_type !== "NONE");
+          return hasRet || hasDisp;
+        })
+        .map((b) => {
+          const localM = localMovByBatchId[String(b.id)];
+          const dispCode =
+            b.disposal_type && b.disposal_type !== "NONE"
+              ? b.disposal_type
+              : localM?.disposal_type;
+          const dispLabel =
+            dispCode && dispCode !== "NONE"
+              ? DISPOSAL_LABEL_MAP[dispCode] ||
+                b.disposal_type_display ||
+                dispCode
+              : "";
+          const retType = b.return_type || localM?.movement_type || "";
+          const retLabel =
+            retType === "RETURN"
+              ? "退貨"
+              : retType === "ALLOWANCE"
+                ? "折讓"
+                : "";
+          const dedAmt =
+            parseFloat(b.return_amount || 0) > 0
+              ? parseFloat(b.return_amount || 0)
+              : parseFloat(localM?.return_amount || 0);
+          return {
+            id: b.id,
+            batch_number: b.batch_number,
+            material_name: b.material_name || "",
+            unit: b.unit || "KG",
+            remaining_qty: parseFloat(b.remaining_qty || 0),
+            retLabel,
+            dispLabel,
+            dedAmt,
+            note: (b.note || localM?.detail || "").trim(),
+          };
+        });
+
+      const totalDeductedForProvider =
+        row.return_amount !== undefined && row.return_amount !== null
+          ? parseFloat(row.return_amount || 0)
+          : localMovs.reduce(
+              (sum, m) => sum + (parseFloat(m.return_amount) || 0),
+              0,
+            );
+
+      if (items.length === 0) {
+        const mKey = extractYearMonth(startDate) || "UNKNOWN";
+        const mBucket = ensureMonthBucket(mKey);
+        const pEntry = ensureProviderEntry(mBucket, row);
+        const rawAmt = parseFloat(row.grand_total || 0);
+        pEntry.raw_purchase_total += rawAmt;
+        pEntry.deducted_amount += totalDeductedForProvider;
+        pEntry.net_payable_total += Math.max(
+          rawAmt - totalDeductedForProvider,
+          0,
+        );
+        pEntry.anomaly_batches = anomalyList;
+        return;
+      }
+
+      const itemsByMonth = {};
+      items.forEach((it) => {
+        const mKey =
+          extractYearMonth(it.request_date) ||
+          extractYearMonth(startDate) ||
+          "UNKNOWN";
+        if (!itemsByMonth[mKey]) itemsByMonth[mKey] = [];
+        itemsByMonth[mKey].push(it);
+      });
+
+      const monthKeys = Object.keys(itemsByMonth).sort();
+
+      monthKeys.forEach((mKey, mIdx) => {
+        const mBucket = ensureMonthBucket(mKey);
+        const pEntry = ensureProviderEntry(mBucket, row);
+        const mItems = itemsByMonth[mKey];
+        const mRawTotal = mItems.reduce(
+          (sum, it) => sum + (parseFloat(it.item_total) || 0),
+          0,
+        );
+        const mDeduct = mIdx === 0 ? totalDeductedForProvider : 0;
+
+        pEntry.raw_purchase_total += mRawTotal;
+        pEntry.deducted_amount += mDeduct;
+        pEntry.net_payable_total += Math.max(mRawTotal - mDeduct, 0);
+        pEntry.item_count += mItems.length;
+        pEntry.items.push(...mItems);
+        if (mIdx === 0) {
+          pEntry.anomaly_batches = anomalyList;
+        }
+      });
+    });
+
+    return Object.values(groupsMap)
+      .sort((a, b) => a.monthKey.localeCompare(b.monthKey))
+      .map((grp) => ({
+        monthKey: grp.monthKey,
+        rows: Object.values(grp.providersMap).sort((a, b) =>
+          String(a.provider_code || a.provider_name).localeCompare(
+            String(b.provider_code || b.provider_name),
+          ),
+        ),
+      }));
+  }, [
+    apData,
+    batches,
+    providers,
+    apMovementsByProvider,
+    providerMetaMap,
+    startDate,
+  ]);
+
+  return (
+    <div className="hidden print:block w-full bg-white text-black font-serif p-6 mx-auto">
+      <style>{`
+          @media print {
+            .page-break { page-break-before: always; }
+            @page { size: A4 portrait; margin: 0; }
+          }
+        `}</style>
+
+      <div className="text-right text-xs mb-1 font-serif">第 1 頁</div>
+      <div className="text-center mb-4">
+        <h1 className="text-2xl font-black tracking-widest">
+          基香食品有限公司
+        </h1>
+        <h2 className="text-xl font-bold tracking-widest mt-1">
+          應付帳款統計表
+        </h2>
+      </div>
+
+      <div className="text-xs mb-3 border-b-2 border-black pb-2 space-y-0.5 font-bold">
+        <div>
+          結帳日期：{startDate.replace(/-/g, "/")} 到{" "}
+          {endDate.replace(/-/g, "/")}
+        </div>
+        <div>製表日期：{todayStr}</div>
+      </div>
+
+      {monthlyGroups.length === 0 ? (
+        <div className="text-center text-xs py-6 border border-black font-bold">
+          此區間無應付帳款統計資料
+        </div>
+      ) : (
+        monthlyGroups.map((grp, gIdx) => {
+          const monthRawSum = grp.rows.reduce(
+            (s, r) => s + r.raw_purchase_total,
+            0,
+          );
+          const monthDeductSum = grp.rows.reduce(
+            (s, r) => s + r.deducted_amount,
+            0,
+          );
+          const monthNetSum = grp.rows.reduce(
+            (s, r) => s + r.net_payable_total,
+            0,
+          );
+
+          return (
+            <div
+              key={grp.monthKey}
+              className={gIdx > 0 ? "page-break mt-6" : "mb-6"}
+            >
+              <div className="text-xs font-black mb-1.5 flex justify-between items-center">
+                <span>歸屬月份：{grp.monthKey}</span>
+                <span>共 {grp.rows.length} 家供應商</span>
+              </div>
+
+              <table className="w-full text-xs border-collapse border border-black mb-3 text-center">
+                <thead>
+                  <tr className="border-b border-black font-bold">
+                    <th className="border border-black py-1.5 px-2">
+                      廠商編號
+                    </th>
+                    <th className="border border-black py-1.5 px-2 text-left">
+                      供應商名稱
+                    </th>
+                    <th className="border border-black py-1.5 px-2 text-right">
+                      入庫筆數
+                    </th>
+                    <th className="border border-black py-1.5 px-2 text-right">
+                      入庫原應付
+                    </th>
+                    <th className="border border-black py-1.5 px-2 text-right">
+                      退折讓扣減
+                    </th>
+                    <th className="border border-black py-1.5 px-2 text-right">
+                      應付淨額
+                    </th>
+                    <th className="border border-black py-1.5 px-2 text-left">
+                      異動／處置批號
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {grp.rows.map((row) => {
+                    const hasAnomaly = row.anomaly_batches.length > 0;
+                    return (
+                      <tr
+                        key={`${grp.monthKey}-${row.provider_id}`}
+                        className={`border-b border-black h-7 ${
+                          hasAnomaly
+                            ? "bg-red-50/70 text-red-700 font-bold"
+                            : ""
+                        }`}
+                      >
+                        <td className="border border-black font-mono px-1.5">
+                          {row.provider_code || row.provider_id}
+                        </td>
+                        <td className="border border-black text-left px-2 font-bold">
+                          {row.provider_name}
+                          {hasAnomaly && " 【異動/處置】"}
+                        </td>
+                        <td className="border border-black text-right font-mono px-2">
+                          {row.item_count}
+                        </td>
+                        <td className="border border-black text-right font-mono px-2">
+                          {formatMoney(row.raw_purchase_total)}
+                        </td>
+                        <td className="border border-black text-right font-mono px-2">
+                          {row.deducted_amount > 0
+                            ? `-${formatMoney(row.deducted_amount)}`
+                            : "0"}
+                        </td>
+                        <td className="border border-black text-right font-mono px-2 font-bold">
+                          {formatMoney(row.net_payable_total)}
+                        </td>
+                        <td className="border border-black text-left px-2">
+                          {hasAnomaly
+                            ? row.anomaly_batches
+                                .map((ab) => {
+                                  const tags = [ab.retLabel, ab.dispLabel]
+                                    .filter(Boolean)
+                                    .join("/");
+                                  const amtPart =
+                                    ab.dedAmt > 0
+                                      ? ` -$${formatMoney(ab.dedAmt)}`
+                                      : "";
+                                  const remPart = ` (剩餘 ${formatMoney(ab.remaining_qty)} ${ab.unit})`;
+                                  return `${ab.batch_number}${tags ? `[${tags}]` : ""}${amtPart}${remPart}`;
+                                })
+                                .join("；")
+                            : row.contact_phone || "-"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="border-t-2 border-black font-black h-7 bg-gray-50">
+                    <td
+                      className="border border-black text-right px-2"
+                      colSpan="3"
+                    >
+                      {grp.monthKey} 小計
+                    </td>
+                    <td className="border border-black text-right font-mono px-2">
+                      {formatMoney(monthRawSum)}
+                    </td>
+                    <td className="border border-black text-right font-mono px-2">
+                      {monthDeductSum > 0
+                        ? `-${formatMoney(monthDeductSum)}`
+                        : "0"}
+                    </td>
+                    <td className="border border-black text-right font-mono px-2">
+                      {formatMoney(monthNetSum)}
+                    </td>
+                    <td className="border border-black px-2" />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+};
+
+// ==========================================
 // Main Page Component
 // ==========================================
 export default function AccountingPage() {
@@ -1123,6 +1505,7 @@ export default function AccountingPage() {
 
   const [printCustomerData, setPrintCustomerData] = useState(null);
   const [isPrintAllSummary, setIsPrintAllSummary] = useState(false);
+  const [isPrintApSummary, setIsPrintApSummary] = useState(false);
   const [checkClearDates, setCheckClearDates] = useState({});
 
   const initialApMovementModal = {
@@ -1661,54 +2044,49 @@ export default function AccountingPage() {
     );
 
     const movementType =
-      localSaved?.movement_type ||
-      (batch.return_type === "ALLOWANCE" ? "ALLOWANCE" : "RETURN");
+      batch.return_type === "ALLOWANCE" ||
+      localSaved?.movement_type === "ALLOWANCE"
+        ? "ALLOWANCE"
+        : localSaved?.movement_type ||
+          (batch.return_type === "RETURN" ? "RETURN" : "RETURN");
 
     const disposalType =
-      localSaved?.disposal_type && localSaved.disposal_type !== "NONE"
-        ? localSaved.disposal_type
-        : getBatchDefaultDisposalValue(batch);
+      batch.disposal_type && batch.disposal_type !== "NONE"
+        ? batch.disposal_type
+        : localSaved?.disposal_type && localSaved.disposal_type !== "NONE"
+          ? localSaved.disposal_type
+          : getBatchDefaultDisposalValue(batch);
 
     let resolvedQty = "";
     if (
-      localSaved &&
-      localSaved.return_qty !== undefined &&
-      localSaved.return_qty !== null &&
-      parseFloat(localSaved.return_qty) > 0
-    ) {
-      resolvedQty = String(parseFloat(localSaved.return_qty));
-    } else if (
       batch.return_qty !== undefined &&
       batch.return_qty !== null &&
       parseFloat(batch.return_qty) > 0
     ) {
       resolvedQty = String(parseFloat(batch.return_qty));
     } else if (
-      batch.return_type ||
-      (batch.disposal_type && batch.disposal_type !== "NONE")
+      localSaved &&
+      localSaved.return_qty !== undefined &&
+      localSaved.return_qty !== null &&
+      parseFloat(localSaved.return_qty) > 0
     ) {
-      const orig = parseFloat(batch.original_qty || 0);
-      const rem = parseFloat(batch.remaining_qty || 0);
-      const diff = Math.max(orig - rem, 0);
-      if (diff > 0) {
-        resolvedQty = String(parseFloat(diff.toFixed(4)));
-      }
+      resolvedQty = String(parseFloat(localSaved.return_qty));
     }
 
     let resolvedAmt = "";
     if (
+      batch.return_amount !== undefined &&
+      batch.return_amount !== null &&
+      parseFloat(batch.return_amount) > 0
+    ) {
+      resolvedAmt = String(parseFloat(batch.return_amount));
+    } else if (
       localSaved &&
       localSaved.return_amount !== undefined &&
       localSaved.return_amount !== null &&
       parseFloat(localSaved.return_amount) > 0
     ) {
       resolvedAmt = String(parseFloat(localSaved.return_amount));
-    } else if (
-      batch.return_amount !== undefined &&
-      batch.return_amount !== null &&
-      parseFloat(batch.return_amount) > 0
-    ) {
-      resolvedAmt = String(parseFloat(batch.return_amount));
     }
 
     const resolvedDetail =
@@ -1856,8 +2234,12 @@ export default function AccountingPage() {
           (effectiveDisposal && effectiveDisposal !== "NONE_ACTION"
             ? effectiveDisposal
             : batchSnapshot?.disposal_type || "NONE"),
-        return_qty: parsedQty,
-        return_amount: parsedAmt,
+        return_qty:
+          resJson.return_qty !== undefined ? resJson.return_qty : parsedQty,
+        return_amount:
+          resJson.return_amount !== undefined
+            ? resJson.return_amount
+            : parsedAmt,
         movement_date:
           resJson.movement_date || new Date().toISOString().split("T")[0],
         detail: detail.trim(),
@@ -2458,11 +2840,25 @@ export default function AccountingPage() {
                 type="button"
                 onClick={() => {
                   setIsPrintAllSummary(true);
+                  setIsPrintApSummary(false);
                   setTimeout(() => window.print(), 200);
                 }}
                 className="px-4 h-[42px] bg-slate-900 hover:bg-slate-800 text-white rounded-full text-xs font-bold shadow-2xs transition-all flex items-center gap-1.5 whitespace-nowrap active:scale-95"
               >
                 <Printer size={15} /> 應收帳款統計表
+              </button>
+            )}
+            {reportSubTab === "AP" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPrintAllSummary(false);
+                  setIsPrintApSummary(true);
+                  setTimeout(() => window.print(), 200);
+                }}
+                className="px-4 h-[42px] bg-slate-900 hover:bg-slate-800 text-white rounded-full text-xs font-bold shadow-2xs transition-all flex items-center gap-1.5 whitespace-nowrap active:scale-95"
+              >
+                <Printer size={15} /> 應付帳款統計表
               </button>
             )}
           </div>
@@ -2782,6 +3178,13 @@ export default function AccountingPage() {
                       );
 
                       const localMovs = apMovementsByProvider[provKey] || [];
+                      const localMovByBatchId = {};
+                      localMovs.forEach((m) => {
+                        if (m.batch_id !== undefined && m.batch_id !== null) {
+                          localMovByBatchId[String(m.batch_id)] = m;
+                        }
+                      });
+
                       const backendMovBatches = extractArrayData(
                         batches,
                       ).filter((b) => {
@@ -2790,25 +3193,61 @@ export default function AccountingPage() {
                         ).toUpperCase();
                         if (matType === "PRODUCTION" || matType === "SEMI")
                           return false;
-                        const matchesProviderMat =
+                        const prId = b.source_pr_item_detail?.requisition_id;
+                        const matchPr =
+                          prId !== undefined &&
+                          prId !== null &&
+                          items.some(
+                            (it) => String(it.requisition_id) === String(prId),
+                          );
+                        const matchMat =
                           providerMatIds.size > 0 &&
                           providerMatIds.has(String(b.material));
                         const hasReturnOrDisposal =
                           Boolean(b.return_type) ||
+                          parseFloat(b.return_amount || 0) > 0 ||
+                          parseFloat(b.return_qty || 0) > 0 ||
                           (Boolean(b.disposal_type) &&
                             b.disposal_type !== "NONE");
-                        return matchesProviderMat && hasReturnOrDisposal;
+                        return (
+                          (matchPr ||
+                            matchMat ||
+                            Boolean(localMovByBatchId[String(b.id)])) &&
+                          hasReturnOrDisposal
+                        );
                       });
 
-                      const totalDeductedAmt = localMovs.reduce(
-                        (sum, m) => sum + (parseFloat(m.return_amount) || 0),
-                        0,
-                      );
+                      const backendDeductedAmt =
+                        row.return_amount !== undefined &&
+                        row.return_amount !== null
+                          ? parseFloat(row.return_amount || 0)
+                          : backendMovBatches.reduce(
+                              (sum, b) =>
+                                sum + (parseFloat(b.return_amount) || 0),
+                              0,
+                            );
+
+                      const localOnlyDeductedAmt = localMovs
+                        .filter(
+                          (m) =>
+                            !backendMovBatches.some(
+                              (b) => String(b.id) === String(m.batch_id),
+                            ),
+                        )
+                        .reduce(
+                          (sum, m) => sum + (parseFloat(m.return_amount) || 0),
+                          0,
+                        );
+
+                      const totalDeductedAmt =
+                        backendDeductedAmt + localOnlyDeductedAmt;
                       const rawTotalAmt = parseFloat(row.grand_total || 0);
-                      const netApTotal = Math.max(
-                        rawTotalAmt - totalDeductedAmt,
-                        0,
-                      );
+                      const netApTotal =
+                        row.net_grand_total !== undefined &&
+                        row.net_grand_total !== null &&
+                        localOnlyDeductedAmt === 0
+                          ? parseFloat(row.net_grand_total || 0)
+                          : Math.max(rawTotalAmt - totalDeductedAmt, 0);
                       const hasAnyAnomaly =
                         localMovs.length > 0 || backendMovBatches.length > 0;
 
@@ -2898,63 +3337,89 @@ export default function AccountingPage() {
                                     </div>
                                   ) : (
                                     <div className="space-y-2.5">
-                                      {localMovs.map((mov) => {
-                                        const isRet =
-                                          mov.movement_type === "RETURN";
-                                        const hasDisp =
-                                          Boolean(mov.disposal_type) &&
-                                          mov.disposal_type !== "NONE";
+                                      {backendMovBatches.map((b) => {
+                                        const localM =
+                                          localMovByBatchId[String(b.id)];
+                                        const retType =
+                                          b.return_type ||
+                                          localM?.movement_type ||
+                                          "";
+                                        const dispCode =
+                                          b.disposal_type &&
+                                          b.disposal_type !== "NONE"
+                                            ? b.disposal_type
+                                            : localM?.disposal_type;
+                                        const retAmt =
+                                          parseFloat(b.return_amount || 0) > 0
+                                            ? parseFloat(b.return_amount || 0)
+                                            : parseFloat(
+                                                localM?.return_amount || 0,
+                                              );
+                                        const retQty =
+                                          parseFloat(b.return_qty || 0) > 0
+                                            ? parseFloat(b.return_qty || 0)
+                                            : parseFloat(
+                                                localM?.return_qty || 0,
+                                              );
+                                        const noteText = (
+                                          b.note ||
+                                          localM?.detail ||
+                                          ""
+                                        ).trim();
+
                                         return (
                                           <div
-                                            key={mov.id}
-                                            className="bg-white/95 rounded-xl border border-rose-200/70 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                                            key={`ap-b-${b.id}`}
+                                            className="bg-white/95 rounded-xl border border-rose-200/80 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
                                           >
                                             <div className="space-y-1 min-w-0">
                                               <div className="flex flex-wrap items-center gap-2">
-                                                <span
-                                                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                                                    isRet
-                                                      ? "bg-rose-50 text-rose-700 border-rose-200"
-                                                      : "bg-amber-50 text-amber-800 border-amber-200"
-                                                  }`}
-                                                >
-                                                  {isRet
-                                                    ? "退貨異動"
-                                                    : "折讓異動"}
-                                                </span>
-                                                <span className="font-mono font-extrabold text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                                                  批號：{mov.batch_number}
-                                                </span>
-                                                {hasDisp && (
-                                                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                                                    處置：
-                                                    {DISPOSAL_LABEL_MAP[
-                                                      mov.disposal_type
-                                                    ] || mov.disposal_type}
+                                                {retType && (
+                                                  <span
+                                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                                                      retType === "RETURN"
+                                                        ? "bg-rose-50 text-rose-700 border-rose-200"
+                                                        : "bg-amber-50 text-amber-800 border-amber-200"
+                                                    }`}
+                                                  >
+                                                    {retType === "RETURN"
+                                                      ? "退貨異動"
+                                                      : "折讓異動"}
                                                   </span>
                                                 )}
-                                                <span className="font-mono text-slate-400">
-                                                  {mov.movement_date}
+                                                <span className="font-mono font-extrabold text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                                                  批號：{b.batch_number}
                                                 </span>
+                                                {dispCode &&
+                                                  dispCode !== "NONE" && (
+                                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                                                      處置：
+                                                      {DISPOSAL_LABEL_MAP[
+                                                        dispCode
+                                                      ] ||
+                                                        b.disposal_type_display ||
+                                                        dispCode}
+                                                    </span>
+                                                  )}
                                               </div>
                                               <div className="text-slate-700 font-semibold">
-                                                {mov.material_name || "物料"}
-                                                {mov.detail ? (
+                                                {b.material_name || "物料"}
+                                                {noteText ? (
                                                   <span className="ml-2 text-rose-700 font-bold">
-                                                    ｜原因：{mov.detail}
+                                                    ｜備註：{noteText}
                                                   </span>
                                                 ) : null}
                                               </div>
                                             </div>
 
-                                            <div className="flex items-center gap-4 font-mono shrink-0">
+                                            <div className="flex flex-wrap items-center gap-4 font-mono shrink-0">
                                               <div className="text-right">
                                                 <div className="text-[10px] font-sans text-slate-400 font-semibold">
                                                   扣減貨量
                                                 </div>
                                                 <div className="font-bold text-amber-800">
-                                                  −{formatMoney(mov.return_qty)}{" "}
-                                                  {mov.unit || "KG"}
+                                                  −{formatMoney(retQty)}{" "}
+                                                  {b.unit || "KG"}
                                                 </div>
                                               </div>
                                               <div className="text-right">
@@ -2962,10 +3427,16 @@ export default function AccountingPage() {
                                                   扣減金額
                                                 </div>
                                                 <div className="font-extrabold text-sm text-rose-600">
-                                                  −$
-                                                  {formatMoney(
-                                                    mov.return_amount,
-                                                  )}
+                                                  −${formatMoney(retAmt)}
+                                                </div>
+                                              </div>
+                                              <div className="text-right">
+                                                <div className="text-[10px] font-sans text-slate-400 font-semibold">
+                                                  剩餘庫存
+                                                </div>
+                                                <div className="font-bold text-slate-700">
+                                                  {formatMoney(b.remaining_qty)}{" "}
+                                                  {b.unit || "KG"}
                                                 </div>
                                               </div>
                                             </div>
@@ -2973,55 +3444,92 @@ export default function AccountingPage() {
                                         );
                                       })}
 
-                                      {backendMovBatches
+                                      {localMovs
                                         .filter(
-                                          (b) =>
-                                            !localMovs.some(
-                                              (m) =>
-                                                String(m.batch_id) ===
-                                                String(b.id),
+                                          (m) =>
+                                            !backendMovBatches.some(
+                                              (b) =>
+                                                String(b.id) ===
+                                                String(m.batch_id),
                                             ),
                                         )
-                                        .map((b) => (
-                                          <div
-                                            key={`ap-b-${b.id}`}
-                                            className="bg-white/95 rounded-xl border border-amber-200/80 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                                          >
-                                            <div className="flex flex-wrap items-center gap-2">
-                                              {b.return_type && (
-                                                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                                  {b.return_type === "RETURN"
-                                                    ? "退貨異動"
-                                                    : "折讓異動"}
-                                                </span>
-                                              )}
-                                              <span className="font-mono font-extrabold text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                                                批號：{b.batch_number}
-                                              </span>
-                                              {b.disposal_type &&
-                                                b.disposal_type !== "NONE" && (
-                                                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                                                    處置：
-                                                    {DISPOSAL_LABEL_MAP[
-                                                      b.disposal_type
-                                                    ] ||
-                                                      b.disposal_type_display ||
-                                                      b.disposal_type}
+                                        .map((mov) => {
+                                          const isRet =
+                                            mov.movement_type === "RETURN";
+                                          const hasDisp =
+                                            Boolean(mov.disposal_type) &&
+                                            mov.disposal_type !== "NONE";
+                                          return (
+                                            <div
+                                              key={mov.id}
+                                              className="bg-white/95 rounded-xl border border-rose-200/70 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                                            >
+                                              <div className="space-y-1 min-w-0">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                  <span
+                                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                                                      isRet
+                                                        ? "bg-rose-50 text-rose-700 border-rose-200"
+                                                        : "bg-amber-50 text-amber-800 border-amber-200"
+                                                    }`}
+                                                  >
+                                                    {isRet
+                                                      ? "退貨異動"
+                                                      : "折讓異動"}
                                                   </span>
-                                                )}
-                                              <span className="font-bold text-slate-700">
-                                                {b.material_name}
-                                              </span>
+                                                  <span className="font-mono font-extrabold text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                                                    批號：{mov.batch_number}
+                                                  </span>
+                                                  {hasDisp && (
+                                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                                                      處置：
+                                                      {DISPOSAL_LABEL_MAP[
+                                                        mov.disposal_type
+                                                      ] || mov.disposal_type}
+                                                    </span>
+                                                  )}
+                                                  <span className="font-mono text-slate-400">
+                                                    {mov.movement_date}
+                                                  </span>
+                                                </div>
+                                                <div className="text-slate-700 font-semibold">
+                                                  {mov.material_name || "物料"}
+                                                  {mov.detail ? (
+                                                    <span className="ml-2 text-rose-700 font-bold">
+                                                      ｜原因：{mov.detail}
+                                                    </span>
+                                                  ) : null}
+                                                </div>
+                                              </div>
+
+                                              <div className="flex items-center gap-4 font-mono shrink-0">
+                                                <div className="text-right">
+                                                  <div className="text-[10px] font-sans text-slate-400 font-semibold">
+                                                    扣減貨量
+                                                  </div>
+                                                  <div className="font-bold text-amber-800">
+                                                    −
+                                                    {formatMoney(
+                                                      mov.return_qty,
+                                                    )}{" "}
+                                                    {mov.unit || "KG"}
+                                                  </div>
+                                                </div>
+                                                <div className="text-right">
+                                                  <div className="text-[10px] font-sans text-slate-400 font-semibold">
+                                                    扣減金額
+                                                  </div>
+                                                  <div className="font-extrabold text-sm text-rose-600">
+                                                    −$
+                                                    {formatMoney(
+                                                      mov.return_amount,
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              </div>
                                             </div>
-                                            <div className="font-mono font-bold text-slate-600">
-                                              剩餘庫存：
-                                              {formatMoney(
-                                                b.remaining_qty,
-                                              )}{" "}
-                                              {b.unit || "KG"}
-                                            </div>
-                                          </div>
-                                        ))}
+                                          );
+                                        })}
                                     </div>
                                   )}
                                 </div>
@@ -3336,6 +3844,7 @@ export default function AccountingPage() {
                                 type="button"
                                 onClick={() => {
                                   setIsPrintAllSummary(false);
+                                  setIsPrintApSummary(false);
                                   setPrintCustomerData(row);
                                   setTimeout(() => window.print(), 200);
                                 }}
@@ -4551,7 +5060,16 @@ export default function AccountingPage() {
       )}
 
       {/* 隱藏式列印樣板 */}
-      {isPrintAllSummary ? (
+      {isPrintApSummary ? (
+        <AllProvidersApSummaryPrintTemplate
+          apData={apData}
+          batches={batches}
+          providers={providers}
+          apMovementsByProvider={apMovementsByProvider}
+          startDate={startDate}
+          endDate={endDate}
+        />
+      ) : isPrintAllSummary ? (
         <AllCustomersSummaryPrintTemplate
           arData={arData}
           startDate={startDate}

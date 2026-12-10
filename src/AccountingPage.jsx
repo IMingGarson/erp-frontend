@@ -25,6 +25,13 @@ import {
 import CustomDialog from "./components/customDialog";
 import { fetchWithAuth } from "./utils/fetchWithAuth";
 
+const DISPOSAL_LABEL_MAP = {
+  NONE: "無",
+  SCRAP: "報廢",
+  ZERO: "歸零",
+  DISABLE: "停用",
+};
+
 // ==========================================
 // 輔助函數
 // ==========================================
@@ -1109,6 +1116,8 @@ export default function AccountingPage() {
   const [arCustomerCode, setArCustomerCode] = useState("");
   const [arStatusFilter, setArStatusFilter] = useState("");
   const [expandedArCustomers, setExpandedArCustomers] = useState(new Set());
+  const [expandedApProviders, setExpandedApProviders] = useState(new Set());
+  const [apMovementsByProvider, setApMovementsByProvider] = useState({});
 
   const [returnsStatusFilter, setReturnsStatusFilter] = useState("");
 
@@ -1272,7 +1281,6 @@ export default function AccountingPage() {
       return;
     }
 
-    let cancelled = false;
     const fetchUsage = async () => {
       setIsLoadingApBatchUsage(true);
       try {
@@ -1283,7 +1291,7 @@ export default function AccountingPage() {
         const res = await fetchWithAuth(
           `/api/batches/active_usage?${params.toString()}`,
         );
-        if (res.ok && !cancelled) {
+        if (res.ok) {
           const json = await res.json();
           const payload = json.data || json || {};
           const info = {
@@ -1307,14 +1315,11 @@ export default function AccountingPage() {
       } catch (err) {
         console.error("無法查詢批號使用狀況", err);
       } finally {
-        if (!cancelled) setIsLoadingApBatchUsage(false);
+        setIsLoadingApBatchUsage(false);
       }
     };
 
     fetchUsage();
-    return () => {
-      cancelled = true;
-    };
   }, [apMovementModal.isOpen, selectedApBatch, apBatchUsageMap]);
 
   const togglePaymentRow = (id) => {
@@ -1329,6 +1334,14 @@ export default function AccountingPage() {
     if (next.has(code)) next.delete(code);
     else next.add(code);
     setExpandedArCustomers(next);
+  };
+
+  const toggleApProviderRow = (providerId) => {
+    const key = String(providerId);
+    const next = new Set(expandedApProviders);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setExpandedApProviders(next);
   };
 
   const initialMiscForm = {
@@ -1401,11 +1414,14 @@ export default function AccountingPage() {
         : "/api/batches";
       const res = await fetchWithAuth(url);
       if (res.ok) {
-        setBatches(extractArrayData(await res.json()));
+        const list = extractArrayData(await res.json());
+        setBatches(list);
+        return list;
       }
     } catch (e) {
       console.error("無法載入批號庫存", e);
     }
+    return [];
   };
 
   const fetchBaseData = async () => {
@@ -1451,10 +1467,14 @@ export default function AccountingPage() {
           setDebtData(extractArrayData(await debtRes.json()));
         }
       } else if (reportSubTab === "AP") {
-        const res = await fetchWithAuth(
-          `/api/accounting_report/ap_report?${params.toString()}`,
-        );
-        if (res.ok) setApData(extractArrayData(await res.json()));
+        const [apRes, batchRes] = await Promise.all([
+          fetchWithAuth(
+            `/api/accounting_report/ap_report?${params.toString()}`,
+          ),
+          fetchWithAuth(`/api/batches`),
+        ]);
+        if (apRes.ok) setApData(extractArrayData(await apRes.json()));
+        if (batchRes.ok) setBatches(extractArrayData(await batchRes.json()));
       } else if (reportSubTab === "DEBT") {
         const res = await fetchWithAuth(
           `/api/accounting_report/accumulated_debt`,
@@ -1617,17 +1637,6 @@ export default function AccountingPage() {
     });
   }, [batches, apMovementModal.items]);
 
-  const handleOpenApMovementModal = async (apRow) => {
-    setApMovementModal({
-      ...initialApMovementModal,
-      isOpen: true,
-      providerId: apRow.provider_id,
-      providerName: apRow.provider_name || "",
-      selectedBatchId: "",
-    });
-
-    await fetchBatches(apRow.provider_id);
-  };
   const getBatchDefaultDisposalValue = (batch) => {
     if (!batch || !batch.disposal_type || batch.disposal_type === "NONE") {
       return "NONE_ACTION";
@@ -1635,22 +1644,126 @@ export default function AccountingPage() {
     return batch.disposal_type;
   };
 
+  const getBatchPrefillValues = (batch, providerId = "") => {
+    if (!batch) {
+      return {
+        movementType: "RETURN",
+        disposalType: "NONE_ACTION",
+        returnQty: "",
+        returnAmount: "",
+        detail: "",
+      };
+    }
+
+    const provKey = String(providerId || apMovementModal.providerId || "");
+    const localSaved = (apMovementsByProvider[provKey] || []).find(
+      (m) => String(m.batch_id) === String(batch.id),
+    );
+
+    const movementType =
+      localSaved?.movement_type ||
+      (batch.return_type === "ALLOWANCE" ? "ALLOWANCE" : "RETURN");
+
+    const disposalType =
+      localSaved?.disposal_type && localSaved.disposal_type !== "NONE"
+        ? localSaved.disposal_type
+        : getBatchDefaultDisposalValue(batch);
+
+    let resolvedQty = "";
+    if (
+      localSaved &&
+      localSaved.return_qty !== undefined &&
+      localSaved.return_qty !== null &&
+      parseFloat(localSaved.return_qty) > 0
+    ) {
+      resolvedQty = String(parseFloat(localSaved.return_qty));
+    } else if (
+      batch.return_qty !== undefined &&
+      batch.return_qty !== null &&
+      parseFloat(batch.return_qty) > 0
+    ) {
+      resolvedQty = String(parseFloat(batch.return_qty));
+    } else if (
+      batch.return_type ||
+      (batch.disposal_type && batch.disposal_type !== "NONE")
+    ) {
+      const orig = parseFloat(batch.original_qty || 0);
+      const rem = parseFloat(batch.remaining_qty || 0);
+      const diff = Math.max(orig - rem, 0);
+      if (diff > 0) {
+        resolvedQty = String(parseFloat(diff.toFixed(4)));
+      }
+    }
+
+    let resolvedAmt = "";
+    if (
+      localSaved &&
+      localSaved.return_amount !== undefined &&
+      localSaved.return_amount !== null &&
+      parseFloat(localSaved.return_amount) > 0
+    ) {
+      resolvedAmt = String(parseFloat(localSaved.return_amount));
+    } else if (
+      batch.return_amount !== undefined &&
+      batch.return_amount !== null &&
+      parseFloat(batch.return_amount) > 0
+    ) {
+      resolvedAmt = String(parseFloat(batch.return_amount));
+    }
+
+    const resolvedDetail =
+      (localSaved && localSaved.detail) ||
+      batch.return_detail ||
+      batch.detail ||
+      "";
+
+    return {
+      movementType,
+      disposalType,
+      returnQty: resolvedQty,
+      returnAmount: resolvedAmt,
+      detail: resolvedDetail,
+    };
+  };
+
+  const handleOpenApMovementModal = async (apRow) => {
+    setApMovementModal({
+      ...initialApMovementModal,
+      isOpen: true,
+      providerId: apRow.provider_id,
+      providerName: apRow.provider_name || "",
+      items: Array.isArray(apRow.items) ? apRow.items : [],
+      selectedBatchId: "",
+    });
+
+    await fetchBatches(apRow.provider_id);
+  };
+
   useEffect(() => {
     if (!apMovementModal.isOpen) return;
-    const list = extractArrayData(batches);
-    if (list.length > 0 && !apMovementModal.selectedBatchId) {
-      const firstBatch = list[0];
+    if (availableApBatches.length > 0 && !apMovementModal.selectedBatchId) {
+      const firstBatch = availableApBatches[0];
+      const prefill = getBatchPrefillValues(
+        firstBatch,
+        apMovementModal.providerId,
+      );
       setApMovementModal((prev) => ({
         ...prev,
         selectedBatchId: String(firstBatch.id),
-        disposalType: getBatchDefaultDisposalValue(firstBatch),
+        ...prefill,
       }));
     }
-  }, [batches, apMovementModal.isOpen, apMovementModal.selectedBatchId]);
+  }, [
+    availableApBatches,
+    apMovementModal.isOpen,
+    apMovementModal.selectedBatchId,
+    apMovementModal.providerId,
+  ]);
 
   const handleSaveApMovement = async (e) => {
     e.preventDefault();
     const {
+      providerId,
       selectedBatchId,
       movementType,
       disposalType,
@@ -1660,16 +1773,19 @@ export default function AccountingPage() {
     } = apMovementModal;
 
     if (!selectedBatchId) {
+      setApMovementModal(initialApMovementModal);
       showAlert("提示", "請選擇要扣庫的批號", "warning");
       return;
     }
 
     if (isLoadingApBatchUsage) {
+      setApMovementModal(initialApMovementModal);
       showAlert("提示", "正在確認批號單據使用狀態，請稍候", "info");
       return;
     }
 
     if (isSelectedApBatchBlocked) {
+      setApMovementModal(initialApMovementModal);
       showAlert(
         "無法操作",
         "此批號目前仍有使用中的單據，禁止執行退貨、折讓或處置操作，請先於對應單據替換批號。",
@@ -1686,18 +1802,22 @@ export default function AccountingPage() {
         : 0;
 
     if (Number.isNaN(parsedQty) || parsedQty < 0) {
+      setApMovementModal(initialApMovementModal);
       showAlert("提示", "請輸入有效的貨量（不可小於 0）", "warning");
       return;
     }
-    if (movementType === "RETURN" && parsedQty <= 0) {
-      showAlert("提示", "退貨異動必須輸入大於 0 的退回貨量", "warning");
+    if (movementType === "RETURN" && parsedQty < 0) {
+      setApMovementModal(initialApMovementModal);
+      showAlert("提示", "退貨異動必須輸入有效的退回貨量", "warning");
       return;
     }
     if (Number.isNaN(parsedAmt) || parsedAmt < 0) {
+      setApMovementModal(initialApMovementModal);
       showAlert("提示", "請輸入有效的金額（不可小於 0）", "warning");
       return;
     }
 
+    const batchSnapshot = selectedApBatch;
     setApMovementModal((prev) => ({ ...prev, isSubmitting: true }));
 
     try {
@@ -1721,14 +1841,49 @@ export default function AccountingPage() {
           errJson.error || errJson.message || "應付貨款異動處理失敗",
         );
       }
+      const resJson = await res.json().catch(() => ({}));
+      const provKey = String(providerId);
+      const movementRecord = {
+        id: `${Date.now()}_${selectedBatchId}`,
+        batch_id: parseInt(selectedBatchId, 10),
+        batch_number: resJson.batch_number || batchSnapshot?.batch_number || "",
+        material_id: batchSnapshot?.material || "",
+        material_name: batchSnapshot?.material_name || "",
+        unit: batchSnapshot?.unit || "KG",
+        movement_type: movementType,
+        disposal_type:
+          resJson.disposal_type ||
+          (effectiveDisposal && effectiveDisposal !== "NONE_ACTION"
+            ? effectiveDisposal
+            : batchSnapshot?.disposal_type || "NONE"),
+        return_qty: parsedQty,
+        return_amount: parsedAmt,
+        movement_date:
+          resJson.movement_date || new Date().toISOString().split("T")[0],
+        detail: detail.trim(),
+      };
+
+      setApMovementsByProvider((prev) => {
+        const existingList = prev[provKey] || [];
+        const filteredOthers = existingList.filter(
+          (m) => String(m.batch_id) !== String(selectedBatchId),
+        );
+        return {
+          ...prev,
+          [provKey]: [movementRecord, ...filteredOthers],
+        };
+      });
+      setExpandedApProviders((prev) => {
+        const next = new Set(prev);
+        next.add(provKey);
+        return next;
+      });
+
       setApMovementModal(initialApMovementModal);
-      showAlert("成功", "已完成應付異動並扣除批號庫存", "success");
-      await Promise.all([
-        fetchReports(),
-        fetchBatches(apMovementModal.providerId),
-      ]);
+      showAlert("成功", "已完成應付異動並更新批號庫存", "success");
+      await Promise.all([fetchReports(), fetchBatches(provKey)]);
     } catch (err) {
-      setApMovementModal((prev) => ({ ...prev, isSubmitting: false }));
+      setApMovementModal(initialApMovementModal);
       showAlert("錯誤", err.message, "error");
     }
   };
@@ -1777,7 +1932,6 @@ export default function AccountingPage() {
         : availableItems.map((a) => a.id);
 
     const existingRetAmt = parseFloat(dn.return_amount || 0);
-    const existingRetQty = parseFloat(dn.return_qty || 0);
 
     setGoodsMovementModal({
       isOpen: true,
@@ -1786,7 +1940,7 @@ export default function AccountingPage() {
       productionOrderNumber: dn.production_order_detail?.order_number || "-",
       spec: baseSpec,
       unit: dn.unit || productProfile?.unit,
-      salesUnit: productProfile.sales_unit,
+      salesUnit: productProfile?.sales_unit || "箱",
       salesPackUnit:
         productProfile?.sales_pack_unit &&
         productProfile.sales_pack_unit !== "-"
@@ -1819,11 +1973,13 @@ export default function AccountingPage() {
     if (!deliveryNoteId) return;
 
     if (selectedItemIds.length === 0) {
+      setGoodsMovementModal(initialGoodsMovementModal);
       showAlert("提示", "請至少勾選一項異動品項", "warning");
       return;
     }
 
     if (!returnDetail.trim()) {
+      setGoodsMovementModal(initialGoodsMovementModal);
       showAlert(
         "提示",
         "請填寫異動細節（例如：退回 1 箱、3 包破損或報廢狀況）",
@@ -1838,6 +1994,7 @@ export default function AccountingPage() {
         : 0;
 
     if (Number.isNaN(parsedAmount) || parsedAmount < 0) {
+      setGoodsMovementModal(initialGoodsMovementModal);
       showAlert("提示", "請輸入有效的金額（不可小於 0）", "warning");
       return;
     }
@@ -2576,25 +2733,28 @@ export default function AccountingPage() {
             </div>
           </div>
         ) : reportSubTab === "AP" ? (
-          /* 🌟 應付貨款：顯示材料供應商應付總額與退折讓操作 */
+          /* 🌟 應付貨款：效法應收貨款可展開明細與異動批號呈現 */
           <div className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden">
             <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left border-collapse min-w-[680px]">
+              <table className="w-full text-left border-collapse min-w-[820px]">
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
-                    <th className="py-4 px-6 w-[35%]">廠商名稱</th>
-                    <th className="py-4 px-6 text-right">入庫明細筆數</th>
-                    <th className="py-4 px-6 text-right text-emerald-700">
-                      應付貨款總額
+                    <th className="py-4 px-5 w-[28%]">廠商名稱</th>
+                    <th className="py-4 px-5 text-right">入庫原應付總額</th>
+                    <th className="py-4 px-5 text-right text-rose-600">
+                      退貨 / 折讓扣減
                     </th>
-                    <th className="py-4 px-6 text-center w-[150px]">操作</th>
+                    <th className="py-4 px-5 text-right text-emerald-700">
+                      扣減後應付淨額
+                    </th>
+                    <th className="py-4 px-5 text-center w-[150px]">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {isLoading ? (
                     <tr>
                       <td
-                        colSpan="4"
+                        colSpan="5"
                         className="p-16 text-center text-slate-400 font-bold"
                       >
                         資料載入中...
@@ -2603,39 +2763,395 @@ export default function AccountingPage() {
                   ) : apData.length === 0 ? (
                     <tr>
                       <td
-                        colSpan="4"
+                        colSpan="5"
                         className="p-16 text-center text-slate-400 font-bold"
                       >
                         此區間無應付紀錄
                       </td>
                     </tr>
                   ) : (
-                    apData.map((row) => (
-                      <tr
-                        key={row.provider_id}
-                        className="hover:bg-blue-50/30 transition-colors"
-                      >
-                        <td className="py-4 px-6 font-bold text-slate-900">
-                          {row.provider_name}
-                        </td>
-                        <td className="py-4 px-6 text-right font-mono font-semibold text-slate-500">
-                          {row.items?.length || 0} 筆
-                        </td>
-                        <td className="py-4 px-6 text-right font-mono font-extrabold text-emerald-700 text-base md:text-lg">
-                          ${formatMoney(row.grand_total)}
-                        </td>
-                        <td className="py-4 px-6 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenApMovementModal(row)}
-                            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-full text-xs font-bold shadow-2xs transition-all inline-flex items-center gap-1.5 active:scale-95 whitespace-nowrap"
+                    apData.map((row) => {
+                      const provKey = String(row.provider_id);
+                      const isExpanded = expandedApProviders.has(provKey);
+                      const items = Array.isArray(row.items) ? row.items : [];
+                      const providerMatIds = new Set(
+                        items
+                          .map((it) => it.material_id)
+                          .filter((id) => id !== null && id !== undefined)
+                          .map((id) => String(id)),
+                      );
+
+                      const localMovs = apMovementsByProvider[provKey] || [];
+                      const backendMovBatches = extractArrayData(
+                        batches,
+                      ).filter((b) => {
+                        const matType = String(
+                          b.material_type || "",
+                        ).toUpperCase();
+                        if (matType === "PRODUCTION" || matType === "SEMI")
+                          return false;
+                        const matchesProviderMat =
+                          providerMatIds.size > 0 &&
+                          providerMatIds.has(String(b.material));
+                        const hasReturnOrDisposal =
+                          Boolean(b.return_type) ||
+                          (Boolean(b.disposal_type) &&
+                            b.disposal_type !== "NONE");
+                        return matchesProviderMat && hasReturnOrDisposal;
+                      });
+
+                      const totalDeductedAmt = localMovs.reduce(
+                        (sum, m) => sum + (parseFloat(m.return_amount) || 0),
+                        0,
+                      );
+                      const rawTotalAmt = parseFloat(row.grand_total || 0);
+                      const netApTotal = Math.max(
+                        rawTotalAmt - totalDeductedAmt,
+                        0,
+                      );
+                      const hasAnyAnomaly =
+                        localMovs.length > 0 || backendMovBatches.length > 0;
+
+                      return (
+                        <React.Fragment key={provKey}>
+                          <tr
+                            onClick={() => toggleApProviderRow(provKey)}
+                            className={`hover:bg-blue-50/40 cursor-pointer transition-colors ${
+                              hasAnyAnomaly ? "bg-rose-50/20" : ""
+                            }`}
                           >
-                            <RefreshCw size={13} strokeWidth={2.4} /> 退貨 /
-                            折讓
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                            <td className="py-4 px-5 font-bold text-slate-900">
+                              <div className="flex items-center gap-2.5">
+                                <span
+                                  className={`w-6 h-6 rounded-full bg-slate-100/90 flex items-center justify-center transition-transform shrink-0 ${
+                                    isExpanded
+                                      ? "rotate-180 text-blue-600 bg-blue-50"
+                                      : "text-slate-400"
+                                  }`}
+                                >
+                                  <ChevronDown size={14} />
+                                </span>
+                                <div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-extrabold text-slate-900">
+                                      {row.provider_name}
+                                    </span>
+                                    {hasAnyAnomaly && (
+                                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/80">
+                                        含異動批號
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="mt-1 inline-block px-2.5 py-0.5 text-[11px] bg-slate-100/90 text-slate-600 rounded-full font-semibold">
+                                    {items.length} 筆入庫明細
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-4 px-5 text-right font-mono font-semibold text-slate-500">
+                              ${formatMoney(rawTotalAmt)}
+                            </td>
+                            <td className="py-4 px-5 text-right font-mono font-bold text-rose-600">
+                              {totalDeductedAmt > 0
+                                ? `−$${formatMoney(totalDeductedAmt)}`
+                                : "$0"}
+                            </td>
+                            <td className="py-4 px-5 text-right font-mono font-extrabold text-emerald-700 text-base md:text-lg">
+                              ${formatMoney(netApTotal)}
+                            </td>
+                            <td
+                              className="py-4 px-5 text-center"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleOpenApMovementModal(row)}
+                                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-full text-xs font-bold shadow-2xs transition-all inline-flex items-center gap-1.5 active:scale-95 whitespace-nowrap"
+                              >
+                                <RefreshCw size={13} strokeWidth={2.4} /> 退貨 /
+                                折讓
+                              </button>
+                            </td>
+                          </tr>
+
+                          {isExpanded && (
+                            <tr className="bg-slate-50/70">
+                              <td colSpan="5" className="p-4 md:px-6 space-y-4">
+                                {/* 重點區塊：有異動或退貨折讓的批號 */}
+                                <div className="bg-gradient-to-br from-rose-50/60 via-white to-amber-50/40 rounded-2xl border border-rose-200/80 p-4 shadow-2xs space-y-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 pb-2.5">
+                                    <div className="flex items-center gap-2">
+                                      <AlertCircle
+                                        size={15}
+                                        className="text-rose-600 shrink-0"
+                                      />
+                                      <span className="text-xs font-extrabold text-slate-800">
+                                        異動 / 退貨 / 折讓批號明細
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {localMovs.length === 0 &&
+                                  backendMovBatches.length === 0 ? (
+                                    <div className="text-xs text-slate-400 font-medium py-2">
+                                      此供應商目前無退貨／折讓或批號處置異動紀錄
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-2.5">
+                                      {localMovs.map((mov) => {
+                                        const isRet =
+                                          mov.movement_type === "RETURN";
+                                        const hasDisp =
+                                          Boolean(mov.disposal_type) &&
+                                          mov.disposal_type !== "NONE";
+                                        return (
+                                          <div
+                                            key={mov.id}
+                                            className="bg-white/95 rounded-xl border border-rose-200/70 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                                          >
+                                            <div className="space-y-1 min-w-0">
+                                              <div className="flex flex-wrap items-center gap-2">
+                                                <span
+                                                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                                                    isRet
+                                                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                                                      : "bg-amber-50 text-amber-800 border-amber-200"
+                                                  }`}
+                                                >
+                                                  {isRet
+                                                    ? "退貨異動"
+                                                    : "折讓異動"}
+                                                </span>
+                                                <span className="font-mono font-extrabold text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                                                  批號：{mov.batch_number}
+                                                </span>
+                                                {hasDisp && (
+                                                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                                                    處置：
+                                                    {DISPOSAL_LABEL_MAP[
+                                                      mov.disposal_type
+                                                    ] || mov.disposal_type}
+                                                  </span>
+                                                )}
+                                                <span className="font-mono text-slate-400">
+                                                  {mov.movement_date}
+                                                </span>
+                                              </div>
+                                              <div className="text-slate-700 font-semibold">
+                                                {mov.material_name || "物料"}
+                                                {mov.detail ? (
+                                                  <span className="ml-2 text-rose-700 font-bold">
+                                                    ｜原因：{mov.detail}
+                                                  </span>
+                                                ) : null}
+                                              </div>
+                                            </div>
+
+                                            <div className="flex items-center gap-4 font-mono shrink-0">
+                                              <div className="text-right">
+                                                <div className="text-[10px] font-sans text-slate-400 font-semibold">
+                                                  扣減貨量
+                                                </div>
+                                                <div className="font-bold text-amber-800">
+                                                  −{formatMoney(mov.return_qty)}{" "}
+                                                  {mov.unit || "KG"}
+                                                </div>
+                                              </div>
+                                              <div className="text-right">
+                                                <div className="text-[10px] font-sans text-slate-400 font-semibold">
+                                                  扣減金額
+                                                </div>
+                                                <div className="font-extrabold text-sm text-rose-600">
+                                                  −$
+                                                  {formatMoney(
+                                                    mov.return_amount,
+                                                  )}
+                                                </div>
+                                              </div>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+
+                                      {backendMovBatches
+                                        .filter(
+                                          (b) =>
+                                            !localMovs.some(
+                                              (m) =>
+                                                String(m.batch_id) ===
+                                                String(b.id),
+                                            ),
+                                        )
+                                        .map((b) => (
+                                          <div
+                                            key={`ap-b-${b.id}`}
+                                            className="bg-white/95 rounded-xl border border-amber-200/80 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                                          >
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              {b.return_type && (
+                                                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                                  {b.return_type === "RETURN"
+                                                    ? "退貨異動"
+                                                    : "折讓異動"}
+                                                </span>
+                                              )}
+                                              <span className="font-mono font-extrabold text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                                                批號：{b.batch_number}
+                                              </span>
+                                              {b.disposal_type &&
+                                                b.disposal_type !== "NONE" && (
+                                                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                                                    處置：
+                                                    {DISPOSAL_LABEL_MAP[
+                                                      b.disposal_type
+                                                    ] ||
+                                                      b.disposal_type_display ||
+                                                      b.disposal_type}
+                                                  </span>
+                                                )}
+                                              <span className="font-bold text-slate-700">
+                                                {b.material_name}
+                                              </span>
+                                            </div>
+                                            <div className="font-mono font-bold text-slate-600">
+                                              剩餘庫存：
+                                              {formatMoney(
+                                                b.remaining_qty,
+                                              )}{" "}
+                                              {b.unit || "KG"}
+                                            </div>
+                                          </div>
+                                        ))}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* 入庫明細與金額小計 */}
+                                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden w-full">
+                                  <div className="px-4 py-3 bg-slate-50/90 border-b border-slate-200/70 flex flex-wrap justify-between items-center gap-2">
+                                    <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
+                                      入庫明細
+                                    </span>
+                                    <div className="flex items-center gap-4 text-xs font-mono font-bold">
+                                      <span className="text-slate-500">
+                                        原應付：${formatMoney(rawTotalAmt)}
+                                      </span>
+                                      <span className="text-rose-600">
+                                        折讓/退貨：−$
+                                        {formatMoney(totalDeductedAmt)}
+                                      </span>
+                                      <span className="text-emerald-700 font-extrabold">
+                                        扣減後淨額：${formatMoney(netApTotal)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <table className="w-full text-left border-collapse text-xs">
+                                    <thead>
+                                      <tr className="border-b border-slate-200/70 text-slate-400 font-bold bg-slate-50/40">
+                                        <th className="py-3 px-4">請購單號</th>
+                                        <th className="py-3 px-4">申請日期</th>
+                                        <th className="py-3 px-4">物料名稱</th>
+                                        <th className="py-3 px-4 text-right">
+                                          入庫數量
+                                        </th>
+                                        <th className="py-3 px-4 text-right">
+                                          採購單價
+                                        </th>
+                                        <th className="py-3 px-4 text-right">
+                                          小計金額
+                                        </th>
+                                        <th className="py-3 px-4">備註</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                      {items.map((it, iIdx) => {
+                                        const matchedBatches = extractArrayData(
+                                          batches,
+                                        ).filter((b) => {
+                                          if (
+                                            String(b.material) !==
+                                            String(it.material_id)
+                                          ) {
+                                            return false;
+                                          }
+                                          const prId =
+                                            b.source_pr_item_detail
+                                              ?.requisition_id;
+                                          return (
+                                            prId !== undefined &&
+                                            prId !== null &&
+                                            String(prId) ===
+                                              String(it.requisition_id)
+                                          );
+                                        });
+
+                                        const fallbackBatches =
+                                          matchedBatches.length > 0
+                                            ? matchedBatches
+                                            : extractArrayData(batches).filter(
+                                                (b) =>
+                                                  String(b.material) ===
+                                                  String(it.material_id),
+                                              );
+
+                                        const batchNotes = Array.from(
+                                          new Set(
+                                            fallbackBatches
+                                              .map((b) =>
+                                                typeof b.note === "string"
+                                                  ? b.note.trim()
+                                                  : "",
+                                              )
+                                              .filter(Boolean),
+                                          ),
+                                        );
+
+                                        const noteDisplay =
+                                          batchNotes.length > 0
+                                            ? batchNotes.join("；")
+                                            : it.remark || "-";
+
+                                        return (
+                                          <tr
+                                            key={it.item_id || iIdx}
+                                            className="hover:bg-slate-50 transition-colors"
+                                          >
+                                            <td className="py-3 px-4 font-mono font-bold text-slate-800">
+                                              {it.requisition_id}
+                                            </td>
+                                            <td className="py-3 px-4 font-mono text-slate-600">
+                                              {it.request_date}
+                                            </td>
+                                            <td className="py-3 px-4 font-bold text-slate-700">
+                                              {it.material_name || "-"}
+                                            </td>
+                                            <td className="py-3 px-4 text-right font-mono font-bold text-slate-600">
+                                              {formatMoney(it.quantity)}
+                                            </td>
+                                            <td className="py-3 px-4 text-right font-mono font-bold text-slate-700">
+                                              ${formatMoney(it.purchased_price)}
+                                            </td>
+                                            <td className="py-3 px-4 text-right font-mono font-extrabold text-emerald-700">
+                                              ${formatMoney(it.item_total)}
+                                            </td>
+                                            <td
+                                              className="py-3 px-4 text-slate-500"
+                                              title={noteDisplay}
+                                            >
+                                              {noteDisplay}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -3060,8 +3576,12 @@ export default function AccountingPage() {
                         (Boolean(b.disposal_type) &&
                           b.disposal_type !== "NONE") ||
                         b.is_active === false;
+                      const disposalLabel =
+                        DISPOSAL_LABEL_MAP[b.disposal_type] ||
+                        b.disposal_type_display ||
+                        b.disposal_type;
                       const badgeText = isBatchDisposed
-                        ? `【${b.disposal_type_display}】`
+                        ? `【${disposalLabel}】`
                         : "";
                       return {
                         value: String(b.id),
@@ -3075,10 +3595,14 @@ export default function AccountingPage() {
                       const targetBatch = availableApBatches.find(
                         (b) => String(b.id) === String(val),
                       );
+                      const prefill = getBatchPrefillValues(
+                        targetBatch,
+                        apMovementModal.providerId,
+                      );
                       setApMovementModal({
                         ...apMovementModal,
                         selectedBatchId: val,
-                        disposalType: getBatchDefaultDisposalValue(targetBatch),
+                        ...prefill,
                       });
                     }}
                     placeholder="請選擇批號..."

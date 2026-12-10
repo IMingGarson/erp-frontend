@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Trash2,
-  CheckCircle2,
+  Factory,
   Plus,
   Edit2,
   Wallet,
@@ -18,6 +18,9 @@ import {
   ArrowRightLeft,
   Printer,
   RefreshCw,
+  Loader2,
+  ExternalLink,
+  Lock,
 } from "lucide-react";
 import CustomDialog from "./components/customDialog";
 import { fetchWithAuth } from "./utils/fetchWithAuth";
@@ -1118,15 +1121,15 @@ export default function AccountingPage() {
     providerId: "",
     providerName: "",
     items: [],
-    selectedMaterialId: "",
     selectedBatchId: "",
     movementType: "RETURN",
-    disposalType: "",
+    disposalType: "NONE_ACTION",
     returnQty: "",
     returnAmount: "",
     detail: "",
     isSubmitting: false,
   };
+
   const [apMovementModal, setApMovementModal] = useState(
     initialApMovementModal,
   );
@@ -1217,6 +1220,103 @@ export default function AccountingPage() {
 
   const [expandedPaymentRows, setExpandedPaymentRows] = useState(new Set());
 
+  const [apBatchUsageMap, setApBatchUsageMap] = useState({});
+  const [isLoadingApBatchUsage, setIsLoadingApBatchUsage] = useState(false);
+
+  const selectedApBatch = useMemo(() => {
+    const list = extractArrayData(batches);
+    return (
+      list.find(
+        (b) => String(b.id) === String(apMovementModal.selectedBatchId),
+      ) || null
+    );
+  }, [batches, apMovementModal.selectedBatchId]);
+
+  const selectedApBatchUsage = useMemo(() => {
+    if (!selectedApBatch) {
+      return {
+        has_active_usage: false,
+        affected_mrps: [],
+        affected_production_orders: [],
+      };
+    }
+    const bNum = String(selectedApBatch.batch_number || "").trim();
+    return (
+      apBatchUsageMap[`id_${selectedApBatch.id}`] ||
+      apBatchUsageMap[`num_${bNum}`] || {
+        has_active_usage: false,
+        affected_mrps: [],
+        affected_production_orders: [],
+      }
+    );
+  }, [selectedApBatch, apBatchUsageMap]);
+
+  const isSelectedApBatchBlocked = Boolean(
+    selectedApBatch &&
+    (selectedApBatchUsage.has_active_usage ||
+      selectedApBatchUsage.affected_mrps.length > 0 ||
+      selectedApBatchUsage.affected_production_orders.length > 0),
+  );
+
+  useEffect(() => {
+    if (!apMovementModal.isOpen || !selectedApBatch) return;
+    const bNum = String(selectedApBatch.batch_number || "").trim();
+    const bId = selectedApBatch.id;
+    const idKey = bId ? `id_${bId}` : null;
+    const numKey = bNum ? `num_${bNum}` : null;
+
+    if (
+      (idKey && apBatchUsageMap[idKey]) ||
+      (numKey && apBatchUsageMap[numKey])
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const fetchUsage = async () => {
+      setIsLoadingApBatchUsage(true);
+      try {
+        const params = new URLSearchParams();
+        if (bNum) params.append("batch_number", bNum);
+        if (bId) params.append("batch_id", String(bId));
+
+        const res = await fetchWithAuth(
+          `/api/batches/active_usage?${params.toString()}`,
+        );
+        if (res.ok && !cancelled) {
+          const json = await res.json();
+          const payload = json.data || json || {};
+          const info = {
+            has_active_usage: Boolean(payload.has_active_usage),
+            affected_mrps: Array.isArray(payload.affected_mrps)
+              ? payload.affected_mrps
+              : [],
+            affected_production_orders: Array.isArray(
+              payload.affected_production_orders,
+            )
+              ? payload.affected_production_orders
+              : [],
+          };
+          setApBatchUsageMap((prev) => {
+            const next = { ...prev };
+            if (idKey) next[idKey] = info;
+            if (numKey) next[numKey] = info;
+            return next;
+          });
+        }
+      } catch (err) {
+        console.error("無法查詢批號使用狀況", err);
+      } finally {
+        if (!cancelled) setIsLoadingApBatchUsage(false);
+      }
+    };
+
+    fetchUsage();
+    return () => {
+      cancelled = true;
+    };
+  }, [apMovementModal.isOpen, selectedApBatch, apBatchUsageMap]);
+
   const togglePaymentRow = (id) => {
     const next = new Set(expandedPaymentRows);
     if (next.has(id)) next.delete(id);
@@ -1293,9 +1393,13 @@ export default function AccountingPage() {
     });
   const closeDialog = () => setDialog((prev) => ({ ...prev, isOpen: false }));
 
-  const fetchBatches = async () => {
+  const fetchBatches = async (providerId = "") => {
     try {
-      const res = await fetchWithAuth("/api/batches");
+      const targetProviderId = providerId || apMovementModal.providerId;
+      const url = targetProviderId
+        ? `/api/batches?material_provider=${encodeURIComponent(targetProviderId)}`
+        : "/api/batches";
+      const res = await fetchWithAuth(url);
       if (res.ok) {
         setBatches(extractArrayData(await res.json()));
       }
@@ -1493,42 +1597,56 @@ export default function AccountingPage() {
 
   useEffect(() => {
     fetchBaseData();
-    fetchBatches();
   }, []);
 
   const availableApBatches = useMemo(() => {
     const list = extractArrayData(batches);
-    if (!apMovementModal.selectedMaterialId) return list;
-    return list.filter(
-      (b) => String(b.material) === String(apMovementModal.selectedMaterialId),
+    const providerMatIds = new Set(
+      (apMovementModal.items || [])
+        .map((it) => it.material_id)
+        .filter((id) => id !== null && id !== undefined)
+        .map((id) => String(id)),
     );
-  }, [batches, apMovementModal.selectedMaterialId]);
+    return list.filter((b) => {
+      const matType = String(b.material_type || "").toUpperCase();
+      if (matType === "PRODUCTION" || matType === "SEMI") return false;
+      if (providerMatIds.size > 0) {
+        return providerMatIds.has(String(b.material));
+      }
+      return true;
+    });
+  }, [batches, apMovementModal.items]);
 
-  const handleOpenApMovementModal = (apRow) => {
-    const items = Array.isArray(apRow.items) ? apRow.items : [];
-    const defaultMatId =
-      items.length > 0 && items[0].material_id
-        ? String(items[0].material_id)
-        : "";
-    const matchedBatch = batches.find(
-      (b) => !defaultMatId || String(b.material) === defaultMatId,
-    );
-
+  const handleOpenApMovementModal = async (apRow) => {
     setApMovementModal({
+      ...initialApMovementModal,
       isOpen: true,
       providerId: apRow.provider_id,
       providerName: apRow.provider_name || "",
-      items,
-      selectedMaterialId: defaultMatId,
-      selectedBatchId: matchedBatch ? String(matchedBatch.id) : "",
-      movementType: "RETURN",
-      disposalType: "",
-      returnQty: "",
-      returnAmount: "",
-      detail: "",
-      isSubmitting: false,
+      selectedBatchId: "",
     });
+
+    await fetchBatches(apRow.provider_id);
   };
+  const getBatchDefaultDisposalValue = (batch) => {
+    if (!batch || !batch.disposal_type || batch.disposal_type === "NONE") {
+      return "NONE_ACTION";
+    }
+    return batch.disposal_type;
+  };
+
+  useEffect(() => {
+    if (!apMovementModal.isOpen) return;
+    const list = extractArrayData(batches);
+    if (list.length > 0 && !apMovementModal.selectedBatchId) {
+      const firstBatch = list[0];
+      setApMovementModal((prev) => ({
+        ...prev,
+        selectedBatchId: String(firstBatch.id),
+        disposalType: getBatchDefaultDisposalValue(firstBatch),
+      }));
+    }
+  }, [batches, apMovementModal.isOpen, apMovementModal.selectedBatchId]);
 
   const handleSaveApMovement = async (e) => {
     e.preventDefault();
@@ -1543,6 +1661,20 @@ export default function AccountingPage() {
 
     if (!selectedBatchId) {
       showAlert("提示", "請選擇要扣庫的批號", "warning");
+      return;
+    }
+
+    if (isLoadingApBatchUsage) {
+      showAlert("提示", "正在確認批號單據使用狀態，請稍候", "info");
+      return;
+    }
+
+    if (isSelectedApBatchBlocked) {
+      showAlert(
+        "無法操作",
+        "此批號目前仍有使用中的單據，禁止執行退貨、折讓或處置操作，請先於對應單據替換批號。",
+        "warning",
+      );
       return;
     }
 
@@ -1569,13 +1701,15 @@ export default function AccountingPage() {
     setApMovementModal((prev) => ({ ...prev, isSubmitting: true }));
 
     try {
+      const effectiveDisposal =
+        disposalType && disposalType !== "NONE_ACTION" ? disposalType : null;
       const res = await fetchWithAuth("/api/accounting_report/ap_movement", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           batch_id: parseInt(selectedBatchId, 10),
           movement_type: movementType,
-          disposal_type: disposalType || null,
+          disposal_type: effectiveDisposal,
           return_qty: parsedQty,
           return_amount: parsedAmt,
           detail: detail.trim(),
@@ -1589,7 +1723,10 @@ export default function AccountingPage() {
       }
       setApMovementModal(initialApMovementModal);
       showAlert("成功", "已完成應付異動並扣除批號庫存", "success");
-      await Promise.all([fetchReports(), fetchBatches()]);
+      await Promise.all([
+        fetchReports(),
+        fetchBatches(apMovementModal.providerId),
+      ]);
     } catch (err) {
       setApMovementModal((prev) => ({ ...prev, isSubmitting: false }));
       showAlert("錯誤", err.message, "error");
@@ -2894,8 +3031,7 @@ export default function AccountingPage() {
                     </label>
                     <CustomSelect
                       options={[
-                        { label: "不變更處置狀態", value: "" },
-                        { label: "無", value: "NONE" },
+                        { label: "不處理", value: "NONE_ACTION" },
                         { label: "報廢", value: "SCRAP" },
                         { label: "歸零", value: "ZERO" },
                         { label: "停用", value: "DISABLE" },
@@ -2907,55 +3043,10 @@ export default function AccountingPage() {
                           disposalType: val,
                         })
                       }
-                      placeholder="選擇處置狀態..."
+                      placeholder="不處理"
                     />
                   </div>
                 </div>
-
-                {apMovementModal.items.length > 0 && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
-                      篩選入庫物料
-                    </label>
-                    <CustomSelect
-                      searchable
-                      searchPlaceholder="搜尋物料名稱..."
-                      options={[
-                        { label: "全部物料批號", value: "", name: "" },
-                        ...Array.from(
-                          new Map(
-                            apMovementModal.items
-                              .filter((it) => it.material_id)
-                              .map((it) => [
-                                String(it.material_id),
-                                {
-                                  value: String(it.material_id),
-                                  label:
-                                    it.material_name ||
-                                    `物料 #${it.material_id}`,
-                                  name: it.material_name || "",
-                                },
-                              ]),
-                          ).values(),
-                        ),
-                      ]}
-                      value={apMovementModal.selectedMaterialId}
-                      onChange={(val) => {
-                        const nextBatch = batches.find(
-                          (b) => !val || String(b.material) === String(val),
-                        );
-                        setApMovementModal({
-                          ...apMovementModal,
-                          selectedMaterialId: val,
-                          selectedBatchId: nextBatch
-                            ? String(nextBatch.id)
-                            : "",
-                        });
-                      }}
-                      placeholder="選擇物料..."
-                    />
-                  </div>
-                )}
 
                 <div>
                   <label className="block text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">
@@ -2964,21 +3055,128 @@ export default function AccountingPage() {
                   <CustomSelect
                     searchable
                     searchPlaceholder="搜尋批號或物料..."
-                    options={availableApBatches.map((b) => ({
-                      value: String(b.id),
-                      code: b.batch_number || "",
-                      name: b.material_name || "",
-                      label: `${b.batch_number}（${b.material_name || ""}｜剩餘 ${formatMoney(b.remaining_qty)} ${b.unit || "KG"}）`,
-                    }))}
+                    options={availableApBatches.map((b) => {
+                      const isBatchDisposed =
+                        (Boolean(b.disposal_type) &&
+                          b.disposal_type !== "NONE") ||
+                        b.is_active === false;
+                      const badgeText = isBatchDisposed
+                        ? `【${b.disposal_type_display}】`
+                        : "";
+                      return {
+                        value: String(b.id),
+                        code: b.batch_number || "",
+                        name: b.material_name || "",
+                        label: `${badgeText}${b.batch_number}（${b.material_name || ""}｜剩餘 ${formatMoney(b.remaining_qty)} ${b.unit || "KG"}）`,
+                      };
+                    })}
                     value={apMovementModal.selectedBatchId}
-                    onChange={(val) =>
+                    onChange={(val) => {
+                      const targetBatch = availableApBatches.find(
+                        (b) => String(b.id) === String(val),
+                      );
                       setApMovementModal({
                         ...apMovementModal,
                         selectedBatchId: val,
-                      })
-                    }
+                        disposalType: getBatchDefaultDisposalValue(targetBatch),
+                      });
+                    }}
                     placeholder="請選擇批號..."
                   />
+
+                  {selectedApBatch && (
+                    <div className="mt-2.5">
+                      {isLoadingApBatchUsage ? (
+                        <div className="inline-flex items-center gap-2 text-xs text-slate-400 font-medium py-1">
+                          <Loader2
+                            size={13}
+                            className="animate-spin text-blue-500"
+                          />
+                          <span>正在檢查所選批號使用中的單據...</span>
+                        </div>
+                      ) : isSelectedApBatchBlocked ? (
+                        <div className="bg-rose-50/85 border border-rose-200/90 rounded-2xl p-3.5 space-y-2.5">
+                          <div className="flex items-start gap-2 text-xs font-extrabold text-rose-800">
+                            <Lock
+                              size={14}
+                              className="text-rose-600 shrink-0 mt-0.5"
+                            />
+                            <span>
+                              此批號目前正被以下單據使用中，無法執行操作（請先於單據內替換批號）
+                            </span>
+                          </div>
+
+                          {selectedApBatchUsage.affected_mrps.length > 0 && (
+                            <div className="flex items-start gap-2.5">
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 w-24 shrink-0 pt-0.5">
+                                <FileText size={13} />
+                                <span>客戶訂購單</span>
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedApBatchUsage.affected_mrps.map(
+                                  (mrpEntry) => {
+                                    const [mrpPk, mrpCode] = Array.isArray(
+                                      mrpEntry,
+                                    )
+                                      ? mrpEntry
+                                      : [mrpEntry, mrpEntry];
+                                    const displayCode = mrpCode || mrpPk;
+                                    return (
+                                      <a
+                                        key={`ap-mrp-${mrpPk}-${displayCode}`}
+                                        href={`/requirement?tab=view&order=${encodeURIComponent(displayCode)}#mrp-${encodeURIComponent(displayCode)}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-white text-indigo-700 border border-indigo-200/80 hover:bg-indigo-50 font-mono text-xs font-semibold transition-colors"
+                                      >
+                                        <span>{displayCode}</span>
+                                        <ExternalLink size={11} />
+                                      </a>
+                                    );
+                                  },
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {selectedApBatchUsage.affected_production_orders
+                            .length > 0 && (
+                            <div className="flex items-start gap-2.5">
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-purple-700 w-24 shrink-0 pt-0.5">
+                                <Factory size={13} />
+                                <span>生產單</span>
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedApBatchUsage.affected_production_orders.map(
+                                  (poEntry) => {
+                                    const [poPk, poNumber] = Array.isArray(
+                                      poEntry,
+                                    )
+                                      ? poEntry
+                                      : [poEntry, poEntry];
+                                    return (
+                                      <a
+                                        key={`ap-po-${poPk}`}
+                                        href={`/production/${encodeURIComponent(poPk)}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-white text-purple-700 border border-purple-200/80 hover:bg-purple-50 font-mono text-xs font-semibold transition-colors"
+                                      >
+                                        <span>{poNumber || `#${poPk}`}</span>
+                                        <ExternalLink size={11} />
+                                      </a>
+                                    );
+                                  },
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50/70 p-4 rounded-2xl border border-slate-200/70">
@@ -3061,12 +3259,18 @@ export default function AccountingPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={apMovementModal.isSubmitting}
-                    className="px-6 py-2.5 text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-xs md:text-sm font-bold rounded-full shadow-2xs transition-all active:scale-95"
+                    disabled={
+                      apMovementModal.isSubmitting ||
+                      isLoadingApBatchUsage ||
+                      isSelectedApBatchBlocked
+                    }
+                    className="px-6 py-2.5 text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-xs md:text-sm font-bold rounded-full shadow-2xs transition-all active:scale-95"
                   >
                     {apMovementModal.isSubmitting
                       ? "處理中..."
-                      : "確認送出並扣庫"}
+                      : isSelectedApBatchBlocked
+                        ? "批號使用中，無法操作"
+                        : "確認送出並扣庫"}
                   </button>
                 </div>
               </form>

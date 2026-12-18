@@ -1406,11 +1406,7 @@ const AllProvidersApSummaryPrintTemplate = ({
                     return (
                       <tr
                         key={`${grp.monthKey}-${row.provider_id}`}
-                        className={`border-b border-black h-7 ${
-                          hasAnomaly
-                            ? "bg-red-50/70 text-red-700 font-bold"
-                            : ""
-                        }`}
+                        className={`border-b border-black h-7`}
                       >
                         <td className="border border-black font-mono px-1.5">
                           {row.provider_code || row.provider_id}
@@ -3404,37 +3400,32 @@ export default function AccountingPage() {
                                               </div>
                                               <div className="text-slate-700 font-semibold">
                                                 {b.material_name || "物料"}
-                                                {noteText ? (
-                                                  <span className="ml-2 text-rose-700 font-bold">
-                                                    ｜備註：{noteText}
-                                                  </span>
-                                                ) : null}
                                               </div>
                                             </div>
 
                                             <div className="flex flex-wrap items-center gap-4 font-mono shrink-0">
                                               <div className="text-right">
-                                                <div className="text-[10px] font-sans text-slate-400 font-semibold">
+                                                <div className="text-[10px] font-sans text-slate-700 font-semibold">
                                                   扣減貨量
                                                 </div>
-                                                <div className="font-bold text-amber-800">
-                                                  −{formatMoney(retQty)}{" "}
+                                                <div className="font-bold text-lg text-amber-800">
+                                                  {formatMoney(retQty)}{" "}
                                                   {b.unit || "KG"}
                                                 </div>
                                               </div>
                                               <div className="text-right">
-                                                <div className="text-[10px] font-sans text-slate-400 font-semibold">
+                                                <div className="text-[10px] font-sans text-slate-700 font-semibold">
                                                   扣減金額
                                                 </div>
-                                                <div className="font-extrabold text-sm text-rose-600">
-                                                  −${formatMoney(retAmt)}
+                                                <div className="font-bold text-lg text-rose-600">
+                                                  ${formatMoney(retAmt)}
                                                 </div>
                                               </div>
                                               <div className="text-right">
-                                                <div className="text-[10px] font-sans text-slate-400 font-semibold">
+                                                <div className="text-[10px] font-sans text-slate-700 font-semibold">
                                                   剩餘庫存
                                                 </div>
-                                                <div className="font-bold text-slate-700">
+                                                <div className="font-bold text-lg text-slate-700">
                                                   {formatMoney(b.remaining_qty)}{" "}
                                                   {b.unit || "KG"}
                                                 </div>
@@ -3563,6 +3554,9 @@ export default function AccountingPage() {
                                           入庫數量
                                         </th>
                                         <th className="py-3 px-4 text-right">
+                                          入庫批號
+                                        </th>
+                                        <th className="py-3 px-4 text-right">
                                           採購單價
                                         </th>
                                         <th className="py-3 px-4 text-right">
@@ -3635,6 +3629,30 @@ export default function AccountingPage() {
                                             </td>
                                             <td className="py-3 px-4 text-right font-mono font-bold text-slate-600">
                                               {formatMoney(it.quantity)}
+                                            </td>
+                                            <td className="py-3 px-4 align-middle text-left md:text-right">
+                                              {Array.isArray(
+                                                it.batch_numbers,
+                                              ) &&
+                                              it.batch_numbers.length > 0 ? (
+                                                <div className="flex flex-wrap items-center justify-start md:justify-end gap-1.5 max-w-[240px] md:max-w-[320px] ml-0 md:ml-auto">
+                                                  {it.batch_numbers.map(
+                                                    (batchNo, idx) => (
+                                                      <span
+                                                        key={`${batchNo}-${idx}`}
+                                                        title={batchNo}
+                                                        className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold tracking-tight text-slate-700 bg-slate-100/90 border border-slate-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] whitespace-nowrap transition-colors hover:bg-white hover:border-slate-300"
+                                                      >
+                                                        {batchNo}
+                                                      </span>
+                                                    ),
+                                                  )}
+                                                </div>
+                                              ) : (
+                                                <span className="text-xs font-mono text-slate-400">
+                                                  —
+                                                </span>
+                                              )}
                                             </td>
                                             <td className="py-3 px-4 text-right font-mono font-bold text-slate-700">
                                               ${formatMoney(it.purchased_price)}

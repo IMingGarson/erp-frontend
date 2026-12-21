@@ -1491,7 +1491,7 @@ export default function ProductionOrderMergePage() {
                               : "bg-amber-50 text-amber-700 ring-1 ring-amber-200/80"
                           }`}
                         >
-                          {completed ? "已製畢" : "尚未製畢"}
+                          {completed ? "已完工" : "尚未完工"}
                         </span>
                         <span className="text-xs md:text-sm font-bold text-slate-800 truncate min-w-0">
                           {members[0]?.product_name || "成品"}

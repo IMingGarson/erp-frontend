@@ -27,6 +27,7 @@ import ProductionOrderQCPage from "./ProductionOrderQCPage.jsx";
 import AccountingPage from "./AccountingPage.jsx";
 import PackageOrderPage from "./PackageOrderPage.jsx";
 import InHouseStockPage from "./InHouseStockPage.jsx";
+import ProductionOrderMergePage from "./ProductionOrderMergePage.jsx";
 const router = createBrowserRouter([
   {
     path: "/",
@@ -47,6 +48,10 @@ const router = createBrowserRouter([
               { index: true, element: <InventoryPage /> },
               { path: "requirement", element: <RequirementOrderPage /> },
               { path: "production", element: <ProductionOrderPage /> },
+              {
+                path: "production-merge",
+                element: <ProductionOrderMergePage />,
+              },
               { path: "inhouse-stock", element: <InHouseStockPage /> },
               {
                 path: "production/:production_order_id",

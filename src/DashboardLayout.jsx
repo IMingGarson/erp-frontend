@@ -20,6 +20,7 @@ import {
   LogOut,
   Menu,
   X,
+  Layers,
 } from "lucide-react";
 import { useAuthStore } from "./store/authStore";
 
@@ -73,6 +74,7 @@ const MENU_GROUPS = [
       { path: "/requirement", label: "客戶訂購單管理", icon: FileSpreadsheet },
       { path: "/delivery-notes", label: "銷貨單管理", icon: FileStack },
       { path: "/production", label: "生產單管理", icon: Cog },
+      { path: "/production-merge", label: "生產單併單", icon: Layers },
       { path: "/package-order", label: "包裝單管理", icon: PackagePlus },
       {
         path: "/purchase-requisitions",

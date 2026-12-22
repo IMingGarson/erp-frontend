@@ -18,6 +18,19 @@ import {
 import { fetchWithAuth } from "./utils/fetchWithAuth";
 import CustomDialog from "./components/customDialog";
 
+const getTodayTaipeiStr = () => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const yyyy = parts.find((p) => p.type === "year")?.value || "1970";
+  const mm = parts.find((p) => p.type === "month")?.value || "01";
+  const dd = parts.find((p) => p.type === "day")?.value || "01";
+  return `${yyyy}-${mm}-${dd}`;
+};
+
 const cleanFloat = (val, decimals = 3) => {
   const num = parseFloat(val);
   if (isNaN(num)) return "0";
@@ -457,7 +470,76 @@ export default function ProductionOrderEditPage() {
     }));
   };
 
+  const validateBeforeSave = () => {
+    if (mainHeaderForm.is_completed) {
+      const actualQtyNum = parseFloat(mainHeaderForm.actual_qty);
+      if (
+        mainHeaderForm.actual_qty === "" ||
+        isNaN(actualQtyNum) ||
+        actualQtyNum <= 0
+      ) {
+        showAlert(
+          "資料不完整",
+          "標記為「製造完成」時，必須填寫大於 0 的最終實際產量。",
+          "warning",
+        );
+        return false;
+      }
+    }
+
+    const allOrders = [mainOrder, ...childrenOrders].filter(Boolean);
+    for (const order of allOrders) {
+      for (const mat of order.materials_info || []) {
+        if (mat.type === "CHILD_PRODUCT") continue;
+        for (const b of getUsedBatches(mat)) {
+          const key = `${order.id}_${mat.code}_${b.id}`;
+          const rowData = editForm[key] || {};
+          const reqUsed = parseFloat(rowData.used ?? b.used) || 0;
+          const lossRaw = rowData.loss_qty;
+          const actualRaw = rowData.actual_used;
+
+          const hasLoss =
+            lossRaw !== "" &&
+            lossRaw !== undefined &&
+            !isNaN(parseFloat(lossRaw)) &&
+            parseFloat(lossRaw) !== 0;
+          const hasActual =
+            actualRaw !== "" &&
+            actualRaw !== undefined &&
+            !isNaN(parseFloat(actualRaw));
+
+          const lossVal = hasLoss ? parseFloat(lossRaw) : 0;
+          const actualVal = hasActual ? parseFloat(actualRaw) : null;
+
+          if (lossVal > 0 && actualVal === null) {
+            showAlert(
+              "資料不完整",
+              `單據 ${order.order_number} 物料「${mat.materialName}」批號 ${b.batch_number} 已輸入耗損量，必須同時輸入實際用量。`,
+              "warning",
+            );
+            return false;
+          }
+
+          if (actualVal !== null) {
+            const expectedActual = reqUsed + lossVal;
+            if (Math.abs(actualVal - expectedActual) > 1e-4) {
+              showAlert(
+                "算數驗證失敗",
+                `單據 ${order.order_number} 物料「${mat.materialName}」批號 ${b.batch_number} 實際用量 (${cleanFloat(actualVal)}) 須等於配方用量加耗損量 (${cleanFloat(expectedActual)})。`,
+                "warning",
+              );
+              return false;
+            }
+          }
+        }
+      }
+    }
+
+    return true;
+  };
+
   const handleSaveClick = () => {
+    if (!validateBeforeSave()) return;
     setDialog({
       isOpen: true,
       type: "confirm",
@@ -525,15 +607,6 @@ export default function ProductionOrderEditPage() {
     try {
       const promises = [];
       const updatedMainMaterials = buildUpdatedMaterialsInfo(mainOrder);
-      promises.push(
-        fetchWithAuth(`/api/production_orders/${mainOrder.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ materials_info: updatedMainMaterials }),
-        }).then((res) => {
-          if (!res.ok) throw new Error(`主單儲存失敗`);
-        }),
-      );
 
       const mainHeaderPayload = {
         materials_info: updatedMainMaterials,
@@ -748,7 +821,6 @@ export default function ProductionOrderEditPage() {
   };
 
   // 🌟 動態計算驗證數值
-  const reqQty = parseFloat(replaceModal.requiredQty) || 0;
   const oldQty = parseFloat(replaceModal.oldUsedQty) || 0;
   const totalNewQty = replaceModal.items.reduce((sum, item) => {
     const val = parseFloat(item.usedQty);
@@ -768,24 +840,6 @@ export default function ProductionOrderEditPage() {
     .filter(Boolean);
   const hasDuplicateBatch =
     new Set(batchIdsSelected).size !== batchIdsSelected.length;
-  const newQty = parseFloat(replaceModal.newUsedQty) || 0;
-  const currTotal = parseFloat(replaceModal.currentTotalAllocated) || 0;
-
-  const selectedBatchInfo = replaceModal.batches.find(
-    (b) => String(b.id) === String(replaceModal.selectedBatchId),
-  );
-  const maxAvailable = selectedBatchInfo
-    ? parseFloat(selectedBatchInfo.remaining_qty) || 0
-    : 0;
-
-  const isExceedingStock =
-    replaceModal.selectedBatchId && newQty > maxAvailable;
-
-  const newTotal = currTotal - oldQty + newQty;
-  const minNeeded = Math.max(0, reqQty - (currTotal - oldQty));
-
-  const isUnder = newTotal < reqQty - 0.0001;
-  const isOver = newTotal > reqQty + 0.0001;
 
   const renderEditableTable = (order, labelTitle, isMain = false) => {
     const validMaterials = (order.materials_info || []).filter(
@@ -1398,20 +1452,6 @@ export default function ProductionOrderEditPage() {
               </div>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={handleSaveClick}
-            disabled={submitting}
-            className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-full transition-all font-semibold text-xs md:text-sm shadow-[0_4px_12px_rgba(37,99,235,0.25)] flex items-center gap-2 disabled:opacity-50 disabled:shadow-none active:scale-95 shrink-0"
-          >
-            {submitting ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Save className="w-4 h-4" strokeWidth={2.2} />
-            )}
-            <span>儲存變更</span>
-          </button>
         </div>
       </div>
 
@@ -1459,12 +1499,17 @@ export default function ProductionOrderEditPage() {
                 type="checkbox"
                 id="is_completed"
                 checked={mainHeaderForm.is_completed}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const checked = e.target.checked;
                   setMainHeaderForm((prev) => ({
                     ...prev,
-                    is_completed: e.target.checked,
-                  }))
-                }
+                    is_completed: checked,
+                    completed_date:
+                      checked && !prev.completed_date
+                        ? getTodayTaipeiStr()
+                        : prev.completed_date,
+                  }));
+                }}
                 className="w-5 h-5 text-emerald-600 border-slate-300 rounded-md focus:ring-emerald-500 cursor-pointer"
               />
             </label>

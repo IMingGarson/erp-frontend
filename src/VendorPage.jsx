@@ -24,6 +24,8 @@ const VendorPage = () => {
     tax_id: "",
     contact_person: "",
     should_impose_tax: true,
+    needs_changeover_fee: false,
+    needs_shipping_fee: false,
     phone: "",
     address: "",
   });
@@ -108,7 +110,9 @@ const VendorPage = () => {
         code: vendor.code || "",
         name: vendor.name || "",
         tax_id: vendor.tax_id || "",
-        should_impose_tax: vendor.should_impose_tax,
+        should_impose_tax: Boolean(vendor.should_impose_tax),
+        needs_changeover_fee: Boolean(vendor.needs_changeover_fee),
+        needs_shipping_fee: Boolean(vendor.needs_shipping_fee),
         contact_person: vendor.contact_person || "",
         phone: vendor.phone || "",
         address: vendor.address || "",
@@ -120,6 +124,8 @@ const VendorPage = () => {
         name: "",
         tax_id: "",
         should_impose_tax: true,
+        needs_changeover_fee: false,
+        needs_shipping_fee: false,
         contact_person: "",
         phone: "",
         address: "",
@@ -433,12 +439,22 @@ const VendorPage = () => {
                               <p>{vendor.address || "-"}</p>
                             </div>
                             <div>
-                              <div>
-                                <p className="font-bold text-slate-400 uppercase text-xs mb-1">
-                                  是否課營業稅
-                                </p>
-                                <p>{vendor.should_impose_tax ? "是" : "否"}</p>
-                              </div>
+                              <p className="font-bold text-slate-400 uppercase text-xs mb-1">
+                                是否課營業稅
+                              </p>
+                              <p>{vendor.should_impose_tax ? "是" : "否"}</p>
+                            </div>
+                            <div>
+                              <p className="font-bold text-slate-400 uppercase text-xs mb-1">
+                                是否需要換線處理費
+                              </p>
+                              <p>{vendor.needs_changeover_fee ? "是" : "否"}</p>
+                            </div>
+                            <div>
+                              <p className="font-bold text-slate-400 uppercase text-xs mb-1">
+                                是否需要運費
+                              </p>
+                              <p>{vendor.needs_shipping_fee ? "是" : "否"}</p>
                             </div>
                           </div>
                         </td>
@@ -477,20 +493,42 @@ const VendorPage = () => {
             <form onSubmit={handleSubmit} className="p-6">
               <div className="space-y-4">
                 <div>
-                  <div className="flex justify-between items-center mb-1">
+                  <div className="flex flex-wrap justify-between items-center gap-2 mb-1">
                     <label className="block text-sm font-bold text-slate-700">
                       客戶代碼
                     </label>
-                    <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        name="should_impose_tax"
-                        checked={formData.should_impose_tax}
-                        onChange={handleFormChange}
-                        className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-blue-500 cursor-pointer"
-                      />
-                      是否課營業稅
-                    </label>
+                    <div className="flex flex-wrap items-center gap-4">
+                      <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          name="should_impose_tax"
+                          checked={formData.should_impose_tax}
+                          onChange={handleFormChange}
+                          className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-blue-500 cursor-pointer"
+                        />
+                        是否課營業稅
+                      </label>
+                      <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          name="needs_changeover_fee"
+                          checked={formData.needs_changeover_fee}
+                          onChange={handleFormChange}
+                          className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-blue-500 cursor-pointer"
+                        />
+                        是否需要換線處理費
+                      </label>
+                      <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          name="needs_shipping_fee"
+                          checked={formData.needs_shipping_fee}
+                          onChange={handleFormChange}
+                          className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-blue-500 cursor-pointer"
+                        />
+                        是否需要運費
+                      </label>
+                    </div>
                   </div>
                   <input
                     type="text"

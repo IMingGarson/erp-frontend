@@ -1015,8 +1015,12 @@ const RequirementOrderPage = () => {
     shippingDate: "",
     logisticsProvider: "",
     shouldImposeTax: true,
+    needs_changeover_fee: false,
+    needs_shipping_fee: false,
     notes: "",
   });
+  const [changeoverFee, setChangeoverFee] = useState(false);
+  const [shippingFee, setShippingFee] = useState(false);
 
   const createEmptyRow = (seq = 1) => ({
     id: `P${getTodayString()}${String(seq).padStart(3, "0")}`,
@@ -1039,17 +1043,47 @@ const RequirementOrderPage = () => {
 
   const [formItems, setFormItems] = useState([createEmptyRow()]);
   const [documentNote, setDocumentNote] = useState("");
+  const [packageOrderNote, setPackageOrderNote] = useState("");
 
   const calculatedTotals = useMemo(() => {
-    let total = 0;
+    let productTotal = 0;
     formItems.forEach((item) => {
       const q = Number(item.quantity) || 0;
       const p = Number(item.unit_price) || 0;
-      total += Math.round(q * p);
+      productTotal += Math.round(q * p);
     });
-    const tax = vendorData.shouldImposeTax ? Math.round(total * 0.05) : 0;
-    return { total_amount: total, tax_amount: tax, grand_total: total + tax };
-  }, [formItems]);
+
+    const effectiveChangeoverFee = vendorData.needs_changeover_fee
+      ? Math.max(0, Number(changeoverFee) || 0)
+      : 0;
+    const effectiveShippingFee = vendorData.needs_shipping_fee
+      ? Math.max(0, Number(shippingFee) || 0)
+      : 0;
+
+    const baseBeforeTax =
+      effectiveChangeoverFee + effectiveShippingFee + productTotal;
+    const taxMultiplier = vendorData.shouldImposeTax ? 1.05 : 1;
+    const grandTotal = Math.round(baseBeforeTax * taxMultiplier);
+    const taxAmount = vendorData.shouldImposeTax
+      ? grandTotal - baseBeforeTax
+      : 0;
+
+    return {
+      product_total: productTotal,
+      changeover_fee: effectiveChangeoverFee,
+      shipping_fee: effectiveShippingFee,
+      total_amount: baseBeforeTax,
+      tax_amount: taxAmount,
+      grand_total: grandTotal,
+    };
+  }, [
+    formItems,
+    vendorData.shouldImposeTax,
+    vendorData.needs_changeover_fee,
+    vendorData.needs_shipping_fee,
+    changeoverFee,
+    shippingFee,
+  ]);
 
   const [orderItems, setOrderItems] = useState([]);
   const [activeTabIds, setActiveTabIds] = useState({});
@@ -1512,11 +1546,14 @@ const RequirementOrderPage = () => {
       address: v.address || "",
       contact: v.contact_person || "",
       shouldImposeTax: v.should_impose_tax,
+      needs_changeover_fee: Boolean(v.needs_changeover_fee),
+      needs_shipping_fee: Boolean(v.needs_shipping_fee),
       shippingDate: vendorData.shippingDate,
       logisticsProvider: vendorData.logisticsProvider,
       notes: vendorData.notes,
     });
-
+    setChangeoverFee(false);
+    setShippingFee(false);
     setCustomerQuotes([]);
     setFormItems([createEmptyRow(dailySequence)]);
     setActiveFormTabs({});
@@ -2577,7 +2614,13 @@ const RequirementOrderPage = () => {
       });
 
       const payload = {
-        vendor_data: vendorData,
+        vendor_data: {
+          ...vendorData,
+          tax_id: (vendorData.tax_id || "").trim(),
+          changeover_fee: calculatedTotals.changeover_fee,
+          shipping_fee: calculatedTotals.shipping_fee,
+          package_order_note: (packageOrderNote || "").trim(),
+        },
         parent_mrp_payload: rootItems,
       };
       let createdParents = [];
@@ -2662,6 +2705,7 @@ const RequirementOrderPage = () => {
       setDailySequence(nextSeq);
       setFormItems([createEmptyRow(nextSeq)]);
       setDocumentNote("");
+      setPackageOrderNote("");
       setVendorData({
         id: "",
         name: "",
@@ -3046,6 +3090,18 @@ const RequirementOrderPage = () => {
       let packSeq = 1;
       const productItems = [];
       const packItems = [];
+      const packageNotes = [];
+      const seenPackageNotes = new Set();
+
+      const addPackageNote = (val) => {
+        const text = String(val || "").trim();
+        if (text && !seenPackageNotes.has(text)) {
+          seenPackageNotes.add(text);
+          packageNotes.push(text);
+        }
+      };
+
+      addPackageNote(order.vendor_info?.package_order_note);
 
       cmoArray.forEach((co) => {
         productItems.push({
@@ -3062,7 +3118,6 @@ const RequirementOrderPage = () => {
 
         if (co.package_items && co.package_items.length > 0) {
           let po = null;
-          // 🌟 使用關聯表反查 PO
           const matchedRel = productRelations.find(
             (r) => String(r.product) === String(co.product_id),
           );
@@ -3108,6 +3163,13 @@ const RequirementOrderPage = () => {
             let remarkStr = "";
             const parentMrp = mrpPlans.find((p) => p.id === co.mrp);
             if (parentMrp) {
+              addPackageNote(parentMrp.vendor_info?.package_order_note);
+              mrpPlans
+                .filter((p) => p.parent_id === parentMrp.mrp_id)
+                .forEach((child) =>
+                  addPackageNote(child.vendor_info?.package_order_note),
+                );
+
               const childMrp = mrpPlans.find((p) => {
                 if (p.parent_id !== parentMrp.mrp_id) return false;
                 try {
@@ -3201,6 +3263,7 @@ const RequirementOrderPage = () => {
         let packIdx = 1;
         const parentMrp = mrpPlans.find((p) => p.id === primaryCmo.mrp);
         if (parentMrp) {
+          addPackageNote(parentMrp.vendor_info?.package_order_note);
           const childMrp = mrpPlans.find((p) => {
             if (p.parent_id !== parentMrp.mrp_id) return false;
             try {
@@ -3242,6 +3305,7 @@ const RequirementOrderPage = () => {
           isPackaging: true,
           order_number: packOrderNo,
           items: packItems,
+          package_order_note: packageNotes.join("；"),
           totals: {
             total_amount: 0,
             tax_amount: 0,
@@ -3453,8 +3517,13 @@ const RequirementOrderPage = () => {
               <tr>
                 <td className="px-3 py-2 align-top" colSpan="3">
                   <div className="flex justify-between mb-2">
-                    <div className="w-[50%]">
-                      單據備註：{sheetTotals.document_note}
+                    <div className="w-[50%] flex items-start gap-3 flex-wrap">
+                      <span>
+                        單據備註：{!isPack ? sheetTotals.document_note : ""}
+                      </span>
+                      {isPack && sheetData.package_order_note && (
+                        <span>{sheetData.package_order_note}</span>
+                      )}
                     </div>
                     <div className="w-[25%] flex items-center">
                       車輛是否清潔：
@@ -3726,6 +3795,43 @@ const RequirementOrderPage = () => {
                       />
                     </div>
                   </div>
+                  {(vendorData.needs_changeover_fee ||
+                    vendorData.needs_shipping_fee) && (
+                    <>
+                      {vendorData.needs_changeover_fee && (
+                        <div className="lg:col-span-1">
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                            換線處理費 (NT$)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={changeoverFee}
+                            onChange={(e) => setChangeoverFee(e.target.value)}
+                            placeholder="0"
+                            className="w-full h-11 px-4 py-2 bg-white border border-slate-200/90 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 text-slate-800 text-sm font-mono font-semibold transition-all shadow-2xs"
+                          />
+                        </div>
+                      )}
+                      {vendorData.needs_shipping_fee && (
+                        <div className="lg:col-span-1">
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                            運費 (NT$)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={shippingFee}
+                            onChange={(e) => setShippingFee(e.target.value)}
+                            placeholder="0"
+                            className="w-full h-11 px-4 py-2 bg-white border border-slate-200/90 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 text-slate-800 text-sm font-mono font-semibold transition-all shadow-2xs"
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -4148,44 +4254,31 @@ const RequirementOrderPage = () => {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8 mt-8">
-                  <div className="bg-white rounded-[24px] border border-slate-200/80 shadow-2xs p-6 md:p-7 flex flex-col h-full">
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-                      單據備註事項
-                    </label>
-                    <textarea
-                      value={documentNote}
-                      disabled={!vendorData.id}
-                      onChange={(e) => setDocumentNote(e.target.value)}
-                      className="w-full min-h-[120px] bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4 focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none resize-none text-sm font-medium transition-all flex-1 text-slate-800 disabled:opacity-60"
-                    />
-                  </div>
+                  <div className="flex flex-col gap-5 h-full">
+                    <div className="bg-white rounded-[24px] border border-slate-200/80 shadow-2xs p-6 md:p-7 flex flex-col flex-1">
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
+                        單據備註事項
+                      </label>
+                      <textarea
+                        value={documentNote}
+                        disabled={!vendorData.id}
+                        onChange={(e) => setDocumentNote(e.target.value)}
+                        placeholder="填寫客戶訂購單備註..."
+                        className="w-full min-h-[100px] bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4 focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none resize-none text-sm font-medium transition-all flex-1 text-slate-800 disabled:opacity-60"
+                      />
+                    </div>
 
-                  <div className="flex flex-col justify-end bg-white rounded-[24px] border border-slate-200/80 shadow-2xs p-6 md:p-7">
-                    <div className="space-y-3.5">
-                      <div className="flex justify-between items-center">
-                        <span className="text-sm text-slate-500 font-semibold">
-                          未稅小計
-                        </span>
-                        <span className="text-lg font-mono font-bold text-slate-800">
-                          NT$ {calculatedTotals.total_amount.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-sm text-slate-500 font-semibold">
-                          營業稅
-                        </span>
-                        <span className="text-lg font-mono font-bold text-slate-800">
-                          NT$ {calculatedTotals.tax_amount.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="pt-4 mt-2 border-t border-slate-200/80 flex justify-between items-end">
-                        <span className="text-base font-extrabold text-slate-900">
-                          含稅總額
-                        </span>
-                        <span className="text-3xl md:text-4xl font-extrabold font-mono text-blue-600 tracking-tight">
-                          NT$ {calculatedTotals.grand_total.toLocaleString()}
-                        </span>
-                      </div>
+                    <div className="bg-white rounded-[24px] border border-slate-200/80 shadow-2xs p-6 md:p-7 flex flex-col flex-1">
+                      <label className="block text-xs font-bold uppercase tracking-wider text-amber-600 mb-3">
+                        包裝單備註事項
+                      </label>
+                      <textarea
+                        value={packageOrderNote}
+                        disabled={!vendorData.id}
+                        onChange={(e) => setPackageOrderNote(e.target.value)}
+                        placeholder="填寫包裝單專屬備註（轉生產單時將寫入 PackageOrder.note）..."
+                        className="w-full min-h-[100px] bg-amber-50/40 border border-amber-200/80 rounded-2xl p-4 focus:bg-white focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none resize-none text-sm font-medium transition-all flex-1 text-slate-800 disabled:opacity-60"
+                      />
                     </div>
                   </div>
                 </div>
@@ -4470,80 +4563,137 @@ const RequirementOrderPage = () => {
                 const allConverted = group.plans.every(
                   (d) => d.status.toUpperCase() !== "PENDING",
                 );
+                const vInfo = group.vendorInfo || {};
+                const groupChangeoverFee = Number(vInfo.changeover_fee || 0);
+                const groupShippingFee = Number(vInfo.shipping_fee || 0);
+                const groupPackageNote = (
+                  vInfo.package_order_note || ""
+                ).trim();
 
                 return (
                   <div
                     key={group.batchId}
                     className="bg-white rounded-[28px] shadow-[0_4px_20px_-6px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden mb-7"
                   >
-                    <div className="bg-slate-50/70 border-b border-slate-200/70 px-5 md:px-6 py-4 md:py-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <div className="bg-blue-50 p-2.5 rounded-full border border-blue-200/70 text-blue-600">
-                          <ReceiptText size={18} strokeWidth={2.5} />
+                    <div className="bg-slate-50/70 border-b border-slate-200/70 px-5 md:px-6 py-4 md:py-5 space-y-3.5">
+                      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <div className="bg-blue-50 p-2.5 rounded-full border border-blue-200/70 text-blue-600">
+                            <ReceiptText size={18} strokeWidth={2.5} />
+                          </div>
+                          <span className="font-extrabold text-slate-900 text-base md:text-lg">
+                            {vInfo.name || "未知"}
+                          </span>
+                          <span className="text-slate-500 font-medium text-xs bg-white px-3 py-1 rounded-full border border-slate-200/80">
+                            {new Date(group.createdAt).toLocaleString()}
+                          </span>
+                          <span className="text-blue-700 text-xs tracking-wide font-bold bg-blue-50 px-3 py-1 rounded-full border border-blue-200/80">
+                            共 {group.plans.length} 筆
+                          </span>
                         </div>
-                        <span className="font-extrabold text-slate-900 text-base md:text-lg">
-                          客戶：{group.vendorInfo.name || "未知"}
-                        </span>
-                        <span className="text-slate-500 font-medium text-xs bg-white px-3 py-1 rounded-full border border-slate-200/80">
-                          {new Date(group.createdAt).toLocaleString()}
-                        </span>
-                        <span className="text-blue-700 text-xs tracking-wide font-bold bg-blue-50 px-3 py-1 rounded-full border border-blue-200/80">
-                          共 {group.plans.length} 筆
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-2.5 w-full lg:w-auto">
-                        {group.plans.length > 1 && (
-                          <>
+                        <div className="flex flex-wrap gap-2.5 w-full lg:w-auto">
+                          {group.plans.length > 1 && (
+                            <>
+                              <button
+                                onClick={(e) => handlePreviewBatch(group, e)}
+                                className="px-4 py-2 bg-white text-blue-600 border border-blue-200/90 rounded-full hover:bg-blue-50 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                              >
+                                <FileText size={15} strokeWidth={2.4} />{" "}
+                                全部預覽
+                              </button>
+                              <button
+                                onClick={(e) => handlePrintBatch(group, e)}
+                                className="px-4 py-2 bg-white text-slate-700 border border-slate-200/90 rounded-full hover:bg-slate-50 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                              >
+                                <Printer size={15} strokeWidth={2.4} /> 全部列印
+                              </button>
+                            </>
+                          )}
+                          {!allConverted ? (
                             <button
-                              onClick={(e) => handlePreviewBatch(group, e)}
-                              className="px-4 py-2 bg-white text-blue-600 border border-blue-200/90 rounded-full hover:bg-blue-50 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
-                            >
-                              <FileText size={15} strokeWidth={2.4} /> 全部預覽
-                            </button>
-                            <button
-                              onClick={(e) => handlePrintBatch(group, e)}
-                              className="px-4 py-2 bg-white text-slate-700 border border-slate-200/90 rounded-full hover:bg-slate-50 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
-                            >
-                              <Printer size={15} strokeWidth={2.4} /> 全部列印
-                            </button>
-                          </>
-                        )}
-                        {!allConverted ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              if (
+                              type="button"
+                              onClick={(e) => {
+                                if (
+                                  groupHasShortage ||
+                                  groupHasAdditiveError ||
+                                  isSubmitting
+                                ) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  return;
+                                }
+                                handleBatchConvertToProduction(group, e);
+                              }}
+                              disabled={
                                 groupHasShortage ||
                                 groupHasAdditiveError ||
                                 isSubmitting
-                              ) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                return;
                               }
-                              handleBatchConvertToProduction(group, e);
-                            }}
-                            disabled={
-                              groupHasShortage ||
-                              groupHasAdditiveError ||
-                              isSubmitting
-                            }
-                            className="px-4 py-2 bg-emerald-600 text-white border border-emerald-600 rounded-full hover:bg-emerald-700 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                          >
-                            <PackageCheck size={15} strokeWidth={2.4} />{" "}
-                            全部轉生產單
-                          </button>
-                        ) : (
-                          <button
-                            disabled
-                            className="px-4 py-2 bg-slate-100 text-slate-400 border border-slate-200/80 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed whitespace-nowrap"
-                          >
-                            <PackageCheck size={15} strokeWidth={2.4} />{" "}
-                            已全數轉換
-                          </button>
-                        )}
+                              className="px-4 py-2 bg-emerald-600 text-white border border-emerald-600 rounded-full hover:bg-emerald-700 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                            >
+                              <PackageCheck size={15} strokeWidth={2.4} />{" "}
+                              全部轉生產單
+                            </button>
+                          ) : (
+                            <button
+                              disabled
+                              className="px-4 py-2 bg-slate-100 text-slate-400 border border-slate-200/80 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed whitespace-nowrap"
+                            >
+                              <PackageCheck size={15} strokeWidth={2.4} />{" "}
+                              已全數轉換
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 補回：MRP 基本資料摘要列 */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+                        <div className="bg-white/90 border border-slate-200/80 rounded-2xl px-3.5 py-2.5">
+                          <span className="text-slate-400 font-semibold block">
+                            客戶代號 / 統編
+                          </span>
+                          <span className="font-mono font-bold text-slate-800">
+                            {vInfo.code || "-"} / {vInfo.tax_id || "-"}
+                          </span>
+                        </div>
+                        <div className="bg-white/90 border border-slate-200/80 rounded-2xl px-3.5 py-2.5">
+                          <span className="text-slate-400 font-semibold block">
+                            物流 / 預計出貨日
+                          </span>
+                          <span className="font-bold text-slate-800">
+                            {vInfo.logistics || "-"} ·{" "}
+                            <span className="font-mono">
+                              {vInfo.shipping_date || "-"}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="bg-white/90 border border-slate-200/80 rounded-2xl px-3.5 py-2.5">
+                          <span className="text-slate-400 font-semibold block">
+                            換線處理費
+                          </span>
+                          <span className="font-mono font-extrabold text-slate-900">
+                            NT$ {groupChangeoverFee.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="bg-white/90 border border-slate-200/80 rounded-2xl px-3.5 py-2.5">
+                          <span className="text-slate-400 font-semibold block">
+                            運費
+                          </span>
+                          <span className="font-mono font-extrabold text-slate-900">
+                            NT$ {groupShippingFee.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl px-3.5 py-2.5">
+                          <span className="text-amber-700 font-semibold block">
+                            包裝單備註
+                          </span>
+                          <span className="font-semibold text-amber-950 line-clamp-1">
+                            {groupPackageNote || "-"}
+                          </span>
+                        </div>
                       </div>
                     </div>
+
                     <div className="overflow-x-auto p-4 md:p-6 bg-white">
                       <div className="rounded-2xl border border-slate-200/80 overflow-hidden bg-white shadow-2xs">
                         <table className="w-full text-left border-collapse whitespace-nowrap">
@@ -4551,6 +4701,7 @@ const RequirementOrderPage = () => {
                             <tr>
                               <th className="py-3.5 px-4 md:px-5 w-12 text-center"></th>
                               <th className="py-3.5 px-4 md:px-5">產品名稱</th>
+                              <th className="py-3.5 px-4 md:px-5">狀態</th>
                               <th className="py-3.5 px-4 md:px-5 text-right w-40 md:w-48">
                                 需求量
                               </th>
@@ -4567,6 +4718,16 @@ const RequirementOrderPage = () => {
                                 doesPlanOrChildrenHaveShortage(d);
                               const hasAdditiveError =
                                 mrpAdditiveErrors[displayId];
+                              const planVendorInfo = d.vendor_info || {};
+                              const planPackageNote = (
+                                planVendorInfo.package_order_note ||
+                                groupPackageNote ||
+                                ""
+                              ).trim();
+                              const isPending =
+                                String(d.status || "").toUpperCase() ===
+                                "PENDING";
+
                               return (
                                 <React.Fragment key={d.id}>
                                   <tr
@@ -4601,6 +4762,17 @@ const RequirementOrderPage = () => {
                                           </span>
                                         )}
                                       </div>
+                                    </td>
+                                    <td className="py-4 px-4 md:px-5">
+                                      <span
+                                        className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                                          isPending
+                                            ? "bg-amber-50 text-amber-800 border-amber-200/80"
+                                            : "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                                        }`}
+                                      >
+                                        {isPending ? "待轉換" : "已轉換"}
+                                      </span>
                                     </td>
                                     <td className="py-4 px-4 md:px-5 text-right text-slate-900 font-extrabold font-mono text-sm md:text-base">
                                       {formatNum(d.required_qty, "PRODUCT")}{" "}
@@ -4644,8 +4816,7 @@ const RequirementOrderPage = () => {
                                               hasShortage ||
                                               hasAdditiveError ||
                                               isSubmitting ||
-                                              d.status.toUpperCase() ===
-                                                "CONVERTED"
+                                              !isPending
                                             ) {
                                               e.preventDefault();
                                               e.stopPropagation();
@@ -4657,8 +4828,7 @@ const RequirementOrderPage = () => {
                                             hasShortage ||
                                             hasAdditiveError ||
                                             isSubmitting ||
-                                            d.status.toUpperCase() ===
-                                              "CONVERTED"
+                                            !isPending
                                           }
                                           className="px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200/90 rounded-full hover:bg-emerald-600 hover:text-white transition-all font-semibold text-xs disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                                         >
@@ -4680,14 +4850,14 @@ const RequirementOrderPage = () => {
                                   {isExpanded && (
                                     <tr>
                                       <td
-                                        colSpan="4"
+                                        colSpan="5"
                                         className="p-0 bg-slate-50/60 border-b border-slate-200/80"
                                       >
                                         <div className="w-0 min-w-full">
                                           <div className="p-5 md:p-6 w-full max-w-full overflow-hidden">
                                             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-4 flex items-center gap-2">
                                               <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                                              主產品物料與批號分配
+                                              原料批號細節
                                             </h4>
                                             <MaterialAllocationList
                                               itemId={displayId}
@@ -4725,7 +4895,6 @@ const RequirementOrderPage = () => {
                                             />
                                           </div>
 
-                                          {/* 🌟 額外渲染包裝單據 (若存在) */}
                                           {mrpPlans
                                             .filter((p) => {
                                               if (p.parent_id !== d.mrp_id)
@@ -4762,18 +4931,14 @@ const RequirementOrderPage = () => {
                                               } catch (e) {}
                                               return false;
                                             })
-                                            .map((packPlan, idx) => (
+                                            .map((packPlan) => (
                                               <div
                                                 key={packPlan.id}
                                                 className="p-5 md:p-6 border-t border-slate-200/80 bg-amber-50/25 w-full max-w-full overflow-hidden"
                                               >
                                                 <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 mb-4 flex items-center gap-2">
-                                                  <Package
-                                                    size={16}
-                                                    strokeWidth={2.5}
-                                                  />{" "}
-                                                  包裝耗材與批號分配 (
-                                                  {packPlan.mrp_id})
+                                                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                                                  包材批號細節
                                                 </h4>
                                                 <MaterialAllocationList
                                                   itemId={

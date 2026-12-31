@@ -28,6 +28,8 @@ import AccountingPage from "./AccountingPage.jsx";
 import PackageOrderPage from "./PackageOrderPage.jsx";
 import InHouseStockPage from "./InHouseStockPage.jsx";
 import ProductionOrderMergePage from "./ProductionOrderMergePage.jsx";
+import BankPage from "./BankPage.jsx";
+
 const router = createBrowserRouter([
   {
     path: "/",
@@ -48,6 +50,10 @@ const router = createBrowserRouter([
               { index: true, element: <InventoryPage /> },
               { path: "requirement", element: <RequirementOrderPage /> },
               { path: "production", element: <ProductionOrderPage /> },
+              {
+                path: "bank-accounts",
+                element: <BankPage />,
+              },
               {
                 path: "production-merge",
                 element: <ProductionOrderMergePage />,

@@ -21,6 +21,7 @@ import {
   Menu,
   X,
   Layers,
+  Landmark,
 } from "lucide-react";
 import { useAuthStore } from "./store/authStore";
 
@@ -45,6 +46,11 @@ const MENU_GROUPS = [
         path: "/accounting-report",
         label: "財務會計報表",
         icon: ReceiptText,
+      },
+      {
+        path: "/bank-accounts",
+        label: "公司銀行帳戶",
+        icon: Landmark,
       },
       {
         path: "/inhouse-stock",
